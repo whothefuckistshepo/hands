@@ -13,12 +13,14 @@ export type PvpPacket =
   | { type: 'HELLO'; role: 'host' | 'guest'; ruleset?: RulesetConfig }
   | { type: 'RULESET_UPDATE'; ruleset: RulesetConfig }
   | { type: 'MATCH_START'; startingTurn: Side; ruleset: RulesetConfig }
+  | { type: 'COIL_START'; turnSeq: number; side: Side }
   | {
       type: 'ACTION';
       turnSeq: number;
       side: Side;
       action: 'slap' | 'fake';
       enraged: boolean;
+      coiled: boolean;
       fakeCount: number;
     }
   | { type: 'DODGE'; turnSeq: number; relMs: number }

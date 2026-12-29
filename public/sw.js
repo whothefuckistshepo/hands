@@ -1,16 +1,14 @@
-const CACHE_NAME = 'hands-pwa-v1';
+const CACHE_NAME = 'hands-pwa-v3';
 const CORE_ASSETS = [
-  './',
-  './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './assets/fonts/PerfectDOSVGA437.ttf',
   './assets/sprites/pixel_sky.png',
   './assets/sprites/left_hand_front.png',
   './assets/sprites/left_hand_back.png',
   './assets/sprites/right_hand_front.png',
   './assets/sprites/right_hand_back.png',
-  './assets/sprites/turn_circle.png',
   './assets/audio/bgm_boss.mp3',
   './assets/audio/sfx_clap.mp3',
   './assets/audio/sfx_hit_bright.mp3',
@@ -40,6 +38,22 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Network-first for HTML navigations & JS/CSS bundles so deploys update immediately
+  if (event.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/')) {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request)),
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then(

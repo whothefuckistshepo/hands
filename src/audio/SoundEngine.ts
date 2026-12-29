@@ -230,4 +230,29 @@ export class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.045);
   }
+
+  public playCoilCue(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(310, now + 0.14);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  public playCommitSnap(enraged: boolean, coiled: boolean): void {
+    this.play(
+      'dodge',
+      enraged ? 0.72 : coiled ? 0.62 : 0.48,
+      enraged ? 1.18 : coiled ? 1.08 : 0.94,
+      enraged ? 1.32 : coiled ? 1.2 : 1.06,
+    );
+  }
 }

@@ -1,21 +1,21 @@
-import { FRAME_DATA } from '../engine/constants';
 import type { GameMode, MatchStats, Side, SimulationSnapshot } from '../engine/types';
 
 export class HudController {
-  private hudBar = document.getElementById('hud-bar')!;
-  private scoreboard = document.getElementById('scoreboard')!;
-  private tabletopTop = document.getElementById('tabletop-hud-top')!;
-  private tabletopBottom = document.getElementById('tabletop-hud-bottom')!;
+  private btnMenu = document.getElementById('btn-menu')!;
+  private btnRules = document.getElementById('btn-rules-toggle')!;
+  private rulesStrip = document.getElementById('rules-strip')!;
+  private scoreLayer = document.getElementById('score-layer')!;
   private calloutText = document.getElementById('callout-text')!;
   private enragePill = document.getElementById('enrage-pill')!;
   private keyHints = document.getElementById('key-hints')!;
+  private keyHintsLeft = document.getElementById('key-hints-left')!;
   private keyHintsRight = document.getElementById('key-hints-right')!;
 
-  private modeBadge = document.getElementById('hud-mode-badge')!;
   private pingBadge = document.getElementById('hud-ping-badge')!;
   private roomBadge = document.getElementById('hud-room-badge')!;
   private btnSfx = document.getElementById('btn-sfx')!;
   private btnBgm = document.getElementById('btn-bgm')!;
+  private btnHaptics = document.getElementById('btn-haptics')!;
 
   private scoreLeftWrap = document.getElementById('score-left-wrap')!;
   private scoreRightWrap = document.getElementById('score-right-wrap')!;
@@ -23,9 +23,6 @@ export class HudController {
   private labelRight = document.getElementById('label-right')!;
   private scoreLeftEl = document.getElementById('score-left')!;
   private scoreRightEl = document.getElementById('score-right')!;
-  private ttScoreLeftEl = document.getElementById('tt-score-left')!;
-  private ttScoreRightEl = document.getElementById('tt-score-right')!;
-  private bestOfLabel = document.getElementById('best-of-label')!;
   private streakBadge = document.getElementById('streak-badge')!;
 
   private winnerOverlay = document.getElementById('winner-overlay')!;
@@ -45,98 +42,79 @@ export class HudController {
   public showMatchChrome(
     mode: GameMode,
     localSide: Side | null,
-    targetScore: number,
+    _targetScore: number,
     roomCode?: string,
   ): void {
-    this.hudBar.classList.remove('hidden');
+    this.btnRules.classList.add('hidden');
+    this.rulesStrip.classList.add('hidden');
+    this.btnMenu.classList.remove('hidden');
+    this.scoreLayer.classList.remove('hidden');
     this.winnerOverlay.classList.add('hidden');
-    this.keyHints.classList.remove('is-faded');
-
-    document.body.classList.remove('mode-solo', 'mode-local', 'mode-tabletop', 'mode-online');
-    document.body.classList.add(`mode-${mode}`);
-
-    const isTabletop = mode === 'tabletop';
-    this.scoreboard.classList.toggle('hidden', isTabletop);
-    this.tabletopTop.classList.toggle('hidden', !isTabletop);
-    this.tabletopBottom.classList.toggle('hidden', !isTabletop);
-    this.keyHints.classList.toggle('hidden', mode !== 'local');
-    this.keyHintsRight.classList.toggle('hidden', mode !== 'local');
+    this.keyHints.classList.remove('hidden', 'is-faded');
 
     if (mode === 'solo') {
-      this.modeBadge.textContent = 'VS CPU';
-      this.modeBadge.classList.remove('hidden');
       this.labelLeft.textContent = 'YOU';
       this.labelRight.textContent = 'CPU';
+      this.keyHintsLeft.textContent = 'F SLAP (HOLD COIL) / S FAKE / D DODGE';
+      this.keyHintsRight.classList.add('hidden');
     } else if (mode === 'online') {
-      this.modeBadge.textContent = 'ONLINE PVP';
-      this.modeBadge.classList.remove('hidden');
-      this.labelLeft.textContent = localSide === 'left' ? 'YOU (P1)' : 'FOE (P1)';
-      this.labelRight.textContent = localSide === 'right' ? 'YOU (P2)' : 'FOE (P2)';
-    } else if (mode === 'tabletop') {
-      this.modeBadge.textContent = 'TABLETOP';
-      this.modeBadge.classList.remove('hidden');
-      this.labelLeft.textContent = 'P1';
-      this.labelRight.textContent = 'P2';
+      this.labelLeft.textContent = localSide === 'left' ? 'YOU' : 'FOE';
+      this.labelRight.textContent = localSide === 'right' ? 'YOU' : 'FOE';
+      this.keyHintsLeft.textContent =
+        localSide === 'right'
+          ? 'J SLAP (HOLD COIL) / L FAKE / K DODGE'
+          : 'F SLAP (HOLD COIL) / S FAKE / D DODGE';
+      this.keyHintsRight.classList.add('hidden');
     } else {
-      this.modeBadge.textContent = '2P LOCAL';
-      this.modeBadge.classList.remove('hidden');
       this.labelLeft.textContent = 'LEFT';
       this.labelRight.textContent = 'RIGHT';
+      this.keyHintsLeft.textContent = 'F SLAP (HOLD COIL) / S FAKE / D DODGE';
+      this.keyHintsRight.classList.remove('hidden');
     }
 
     this.roomBadge.classList.toggle('hidden', !(mode === 'online' && roomCode));
     if (roomCode) {
-      this.roomBadge.textContent = `ROOM: ${roomCode}`;
+      this.roomBadge.textContent = `ROOM ${roomCode}`;
     }
     this.pingBadge.classList.toggle('hidden', mode !== 'online');
 
-    this.bestOfLabel.textContent = targetScore === 1 ? '1-HIT KO' : `FIRST TO ${targetScore}`;
     this.lastLeftScore = 0;
     this.lastRightScore = 0;
     this.scoreLeftEl.textContent = '0';
     this.scoreRightEl.textContent = '0';
-    this.ttScoreLeftEl.textContent = '0';
-    this.ttScoreRightEl.textContent = '0';
     this.streakBadge.classList.add('hidden');
     this.enragePill.classList.add('hidden');
   }
 
   public hideMatchChrome(): void {
-    this.hudBar.classList.add('hidden');
-    this.scoreboard.classList.add('hidden');
-    this.tabletopTop.classList.add('hidden');
-    this.tabletopBottom.classList.add('hidden');
+    this.btnMenu.classList.add('hidden');
+    this.btnRules.classList.remove('hidden');
+    this.scoreLayer.classList.add('hidden');
     this.keyHints.classList.add('hidden');
     this.calloutText.classList.add('hidden');
     this.enragePill.classList.add('hidden');
     this.winnerOverlay.classList.add('hidden');
     this.pingBadge.classList.add('hidden');
     this.roomBadge.classList.add('hidden');
-    document.body.classList.remove('mode-solo', 'mode-local', 'mode-tabletop', 'mode-online');
   }
 
   public update(snap: SimulationSnapshot): void {
-    // Score updates with slam animation
     if (snap.scores.left !== this.lastLeftScore) {
       const gained = snap.scores.left > this.lastLeftScore;
       this.lastLeftScore = snap.scores.left;
       this.scoreLeftEl.textContent = String(snap.scores.left);
-      this.ttScoreLeftEl.textContent = String(snap.scores.left);
       if (gained) this.triggerSlam(this.scoreLeftEl);
     }
     if (snap.scores.right !== this.lastRightScore) {
       const gained = snap.scores.right > this.lastRightScore;
       this.lastRightScore = snap.scores.right;
       this.scoreRightEl.textContent = String(snap.scores.right);
-      this.ttScoreRightEl.textContent = String(snap.scores.right);
       if (gained) this.triggerSlam(this.scoreRightEl);
     }
 
-    // Active turn glow
     this.scoreLeftWrap.classList.toggle('is-turn', snap.active && !snap.gameOver && snap.turn === 'left');
     this.scoreRightWrap.classList.toggle('is-turn', snap.active && !snap.gameOver && snap.turn === 'right');
 
-    // Streak badge
     if (snap.streak >= 2 && snap.active && !snap.gameOver) {
       this.streakBadge.textContent = `x${snap.streak}`;
       this.streakBadge.classList.remove('hidden');
@@ -144,42 +122,18 @@ export class HudController {
       this.streakBadge.classList.add('hidden');
     }
 
-    // Dedicated Enraged Counter-Smack countdown pill (never overwritten by Miss text!)
     const maxEnrage = Math.max(snap.left.enragedMs, snap.right.enragedMs);
     if (maxEnrage > 0 && !snap.gameOver) {
       const who = snap.left.enragedMs >= snap.right.enragedMs ? 'LEFT' : 'RIGHT';
-      this.enragePill.textContent = `${who} COUNTER: ${(maxEnrage / 1000).toFixed(1)}s`;
+      this.enragePill.textContent = `${who} COUNTER ${(maxEnrage / 1000).toFixed(1)}`;
       this.enragePill.classList.remove('hidden');
     } else {
       this.enragePill.classList.add('hidden');
     }
 
-    // Fade key hints once action starts
     if (snap.scores.left + snap.scores.right >= 1 || snap.turnSeq >= 3) {
       this.keyHints.classList.add('is-faded');
     }
-
-    // Update Tabletop button states (subtle dimming during cooldown/flinch/not-turn)
-    if (!this.tabletopBottom.classList.contains('hidden')) {
-      this.updateTabletopButtons('left', snap);
-      this.updateTabletopButtons('right', snap);
-    }
-  }
-
-  private updateTabletopButtons(side: Side, snap: SimulationSnapshot): void {
-    const h = side === 'left' ? snap.left : snap.right;
-    const isAtk = snap.turn === side;
-    const buttons = document.querySelectorAll<HTMLButtonElement>(`[data-tt-side="${side}"]`);
-    buttons.forEach((btn) => {
-      const act = btn.dataset.ttAction;
-      let enabled = snap.active && !snap.gameOver && h.phase === 'idle' && h.stunMs <= 0 && h.flinchMs <= 0;
-      if (enabled) {
-        if (act === 'slap') enabled = isAtk;
-        else if (act === 'fake') enabled = isAtk && h.consecutiveFakes < FRAME_DATA.MAX_CONSECUTIVE_FAKES;
-        else if (act === 'dodge') enabled = !isAtk && h.cooldownMs <= 0;
-      }
-      btn.classList.toggle('is-disabled', !enabled);
-    });
   }
 
   private triggerSlam(el: HTMLElement): void {
@@ -207,17 +161,17 @@ export class HudController {
 
   public updatePing(rttMs: number): void {
     this.pingBadge.textContent = `${rttMs}ms`;
-    if (rttMs < 70) this.pingBadge.style.background = '#dcfce7';
-    else if (rttMs < 130) this.pingBadge.style.background = '#fef08a';
-    else this.pingBadge.style.background = '#fecaca';
   }
 
-  public updateAudioButtons(sfxMuted: boolean, bgmMuted: boolean): void {
+  public updateAudioButtons(sfxMuted: boolean, bgmMuted: boolean, hapticsOn?: boolean): void {
     this.btnSfx.classList.toggle('is-muted', sfxMuted);
     this.btnBgm.classList.toggle('is-muted', bgmMuted);
+    if (hapticsOn !== undefined) {
+      this.btnHaptics.classList.toggle('is-muted', !hapticsOn);
+    }
   }
 
-  public showToast(msg: string, durationMs = 2400): void {
+  public showToast(msg: string, durationMs = 2200): void {
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
     }
@@ -243,12 +197,8 @@ export class HudController {
       this.statRightName.textContent = 'CPU';
     } else if (mode === 'online') {
       headline = winner === localSide ? 'YOU WIN!' : 'YOU LOSE!';
-      this.statLeftName.textContent = localSide === 'left' ? 'YOU (P1)' : 'FOE (P1)';
-      this.statRightName.textContent = localSide === 'right' ? 'YOU (P2)' : 'FOE (P2)';
-    } else if (mode === 'tabletop') {
-      headline = winner === 'left' ? 'P1 WINS!' : 'P2 WINS!';
-      this.statLeftName.textContent = 'P1 (BOTTOM)';
-      this.statRightName.textContent = 'P2 (TOP)';
+      this.statLeftName.textContent = localSide === 'left' ? 'YOU' : 'FOE';
+      this.statRightName.textContent = localSide === 'right' ? 'YOU' : 'FOE';
     } else {
       this.statLeftName.textContent = 'LEFT';
       this.statRightName.textContent = 'RIGHT';
@@ -272,15 +222,15 @@ export class HudController {
     document.getElementById('stat-r-streak')!.textContent = String(stats.right.maxStreak);
     document.getElementById('stat-r-react')!.textContent = avg(stats.right.reactionSamplesMs);
 
-    this.rematchHint.textContent = mode === 'online' ? 'Wait for both players' : 'Press V or Space';
+    this.rematchHint.textContent = mode === 'online' ? 'WAIT FOR BOTH PLAYERS' : 'PRESS V OR SPACE';
     this.winnerOverlay.classList.remove('hidden');
   }
 
   public setRematchWaiting(): void {
-    this.rematchHint.textContent = 'Waiting for opponent...';
+    this.rematchHint.textContent = 'WAITING FOR OPPONENT...';
   }
 
   public setOpponentWantsRematch(): void {
-    this.rematchHint.textContent = 'Opponent ready! Tap Rematch';
+    this.rematchHint.textContent = 'OPPONENT READY — TAP REMATCH';
   }
 }

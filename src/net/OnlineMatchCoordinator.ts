@@ -1,4 +1,6 @@
 import {
+  COILED_SLAP_IMPACT_MS,
+  ENRAGED_COILED_IMPACT_MS,
   ENRAGED_SLAP_IMPACT_MS,
   FRAME_DATA,
   NORMAL_SLAP_IMPACT_MS,
@@ -18,6 +20,7 @@ interface PendingExchange {
   defender: Side;
   action: 'slap' | 'fake';
   enraged: boolean;
+  coiled: boolean;
   startupMs: number;
   startedAt: number;
   resolved: boolean;
@@ -32,9 +35,9 @@ export interface OnlineCallbacks {
 
 /**
  * Defender-Fair Reflex Coordinator for Online PvP.
+ * - Syncs live COIL_START so defenders see the trembling pullback over WebRTC in real time.
  * - Host ('left') authoritatively evaluates every exchange using the defender's `relMs`
  *   (elapsed ms since the attack appeared on the defender's screen).
- * - Guest ('right') always gets the full reactable visual window regardless of ping.
  * - Broadcasts canonical OUTCOME snapshots so both clients never drift.
  */
 export class OnlineMatchCoordinator {
@@ -49,6 +52,8 @@ export class OnlineMatchCoordinator {
   private attackArrivedAt = -1;
   private incomingAction: 'slap' | 'fake' | null = null;
   private incomingTurnSeq = -1;
+  private coilStartedAt = -1;
+  private coilSide: Side | null = null;
 
   private localRematchReady = false;
   private remoteRematchReady = false;
@@ -85,10 +90,7 @@ export class OnlineMatchCoordinator {
 
   public startSession(): void {
     this.active = true;
-    this.pendingExchange = null;
-    this.attackArrivedAt = -1;
-    this.incomingAction = null;
-    this.incomingTurnSeq = -1;
+    this.resetTransientState();
     this.localRematchReady = false;
     this.remoteRematchReady = false;
     this.matchHasStarted = false;
@@ -98,9 +100,7 @@ export class OnlineMatchCoordinator {
 
   public stopSession(): void {
     this.active = false;
-    this.pendingExchange = null;
-    this.attackArrivedAt = -1;
-    this.incomingAction = null;
+    this.resetTransientState();
     this.localRematchReady = false;
     this.remoteRematchReady = false;
     this.matchHasStarted = false;
@@ -115,9 +115,7 @@ export class OnlineMatchCoordinator {
     this.remoteRematchReady = false;
     this.matchHasStarted = true;
     this.lastResolvedTurnSeq = -1;
-    this.pendingExchange = null;
-    this.attackArrivedAt = -1;
-    this.incomingAction = null;
+    this.resetTransientState();
     this.sim.setExternalAuthority(true);
     this.sim.resetMatch(ruleset, starter, true);
     this.transport.send({ type: 'MATCH_START', startingTurn: starter, ruleset });
@@ -141,10 +139,94 @@ export class OnlineMatchCoordinator {
     }
   }
 
+  public startLocalCoil(): boolean {
+    if (!this.active || !this.sim.isActive() || this.sim.isGameOver()) return false;
+    const side = this.getLocalSide();
+    if (!this.sim.canCoil(side)) return false;
+
+    this.sim.startCoil(side);
+    const turnSeq = this.sim.getTurnSeq();
+    if (this.isHost()) {
+      this.coilStartedAt = this.nowFn();
+      this.coilSide = side;
+    }
+    this.transport.send({ type: 'COIL_START', turnSeq, side });
+    return true;
+  }
+
+  public releaseLocalCoil(): boolean {
+    if (!this.active || !this.sim.isActive() || this.sim.isGameOver()) return false;
+    const side = this.getLocalSide();
+    const h = this.sim.getHand(side);
+    if (side !== this.sim.getTurn() || h.phase !== 'coil') return false;
+
+    const enraged = h.enragedMs > 0;
+    const turnSeq = this.sim.getTurnSeq();
+    const leadInMs = Math.min(this.transport.getRttMs() / 2, FRAME_DATA.ONLINE_LEADIN_CAP_MS);
+
+    this.coilStartedAt = -1;
+    this.coilSide = null;
+    this.sim.triggerRemoteAction(side, 'slap', { enraged, coiled: true, leadInMs });
+
+    if (this.isHost()) {
+      this.openHostExchange(turnSeq, side, 'slap', enraged, true);
+    }
+
+    this.transport.send({
+      type: 'ACTION',
+      turnSeq,
+      side,
+      action: 'slap',
+      enraged,
+      coiled: true,
+      fakeCount: 0,
+    });
+    return true;
+  }
+
+  public cancelLocalCoilToFake(): boolean {
+    if (!this.active || !this.sim.isActive() || this.sim.isGameOver()) return false;
+    const side = this.getLocalSide();
+    const h = this.sim.getHand(side);
+    if (side !== this.sim.getTurn() || h.phase !== 'coil') return false;
+    if (h.consecutiveFakes >= FRAME_DATA.MAX_CONSECUTIVE_FAKES) {
+      this.sim.cancelCoilToFake(side); // emits FAKE_FATIGUE
+      return false;
+    }
+
+    const turnSeq = this.sim.getTurnSeq();
+    this.coilStartedAt = -1;
+    this.coilSide = null;
+    this.sim.cancelCoilToFake(side);
+    const fakeCount = this.sim.getHand(side).consecutiveFakes;
+
+    if (this.isHost()) {
+      this.openHostExchange(turnSeq, side, 'fake', false, false);
+    }
+
+    this.transport.send({
+      type: 'ACTION',
+      turnSeq,
+      side,
+      action: 'fake',
+      enraged: false,
+      coiled: false,
+      fakeCount,
+    });
+    return true;
+  }
+
   public submitLocalAction(action: ActionType): boolean {
     if (!this.active || !this.sim.isActive() || this.sim.isGameOver()) return false;
     const side = this.getLocalSide();
     const isAttacker = this.sim.getTurn() === side;
+    const h = this.sim.getHand(side);
+
+    if (isAttacker && h.phase === 'coil') {
+      if (action === 'slap') return this.releaseLocalCoil();
+      if (action === 'fake') return this.cancelLocalCoilToFake();
+      return false;
+    }
 
     if (!this.sim.canAct(side, action)) {
       if (action === 'fake' && isAttacker) {
@@ -154,16 +236,17 @@ export class OnlineMatchCoordinator {
     }
 
     if (isAttacker && (action === 'slap' || action === 'fake')) {
-      const h = this.sim.getHand(side);
       const enraged = action === 'slap' && h.enragedMs > 0;
       const turnSeq = this.sim.getTurnSeq();
       const leadInMs = Math.min(this.transport.getRttMs() / 2, FRAME_DATA.ONLINE_LEADIN_CAP_MS);
 
-      this.sim.triggerRemoteAction(side, action, { enraged, leadInMs });
+      this.coilStartedAt = -1;
+      this.coilSide = null;
+      this.sim.triggerRemoteAction(side, action, { enraged, coiled: false, leadInMs });
       const fakeCount = this.sim.getHand(side).consecutiveFakes;
 
       if (this.isHost()) {
-        this.openHostExchange(turnSeq, side, action, enraged);
+        this.openHostExchange(turnSeq, side, action, enraged, false);
       }
 
       this.transport.send({
@@ -172,6 +255,7 @@ export class OnlineMatchCoordinator {
         side,
         action,
         enraged,
+        coiled: false,
         fakeCount,
       });
       return true;
@@ -203,7 +287,7 @@ export class OnlineMatchCoordinator {
   }
 
   /**
-   * Called each frame to check host-authoritative timeouts (Slap impact & Tension Clock).
+   * Called each frame to check host-authoritative timeouts (Slap impact, Over-Coil & Tension Clock).
    */
   public tick(): void {
     if (!this.active || !this.isHost() || !this.sim.isActive() || this.sim.isGameOver()) {
@@ -213,7 +297,35 @@ export class OnlineMatchCoordinator {
     const now = this.nowFn();
     const rtt = this.transport.getRttMs();
 
-    // Check pending attack resolution timeout
+    // 1. Over-coil check (attacker held coil past COIL_MAX_MS)
+    if (this.coilStartedAt >= 0 && this.coilSide !== null) {
+      if (now - this.coilStartedAt >= FRAME_DATA.COIL_MAX_MS + 60) {
+        const snap = this.sim.getSnapshot();
+        const attacker = this.coilSide;
+        const defender: Side = attacker === 'left' ? 'right' : 'left';
+        this.coilStartedAt = -1;
+        this.coilSide = null;
+        this.broadcastOutcome({
+          turnSeq: snap.turnSeq,
+          outcome: 'HESITATED',
+          attacker,
+          defender,
+          scores: { ...snap.scores },
+          streak: 0,
+          lastWinner: snap.lastWinner,
+          nextTurn: defender,
+          stingLevels: { left: snap.left.stingLevel, right: snap.right.stingLevel },
+          enragedMs: { left: snap.left.enragedMs, right: snap.right.enragedMs },
+          cooldownMs: { left: snap.left.cooldownMs, right: snap.right.cooldownMs },
+          flinchMs: { left: snap.left.flinchMs, right: snap.right.flinchMs },
+          winner: null,
+          hesitateReason: 'overcoil',
+        });
+        return;
+      }
+    }
+
+    // 2. Pending attack resolution timeout
     if (this.pendingExchange && !this.pendingExchange.resolved) {
       const ex = this.pendingExchange;
       const elapsed = now - ex.startedAt;
@@ -225,7 +337,6 @@ export class OnlineMatchCoordinator {
           this.attackArrivedAt = -1;
         }
       } else {
-        // Slap: give defender fair window + RTT + buffer
         const timeoutMs = ex.startupMs + rtt + FRAME_DATA.ONLINE_TIMEOUT_BUFFER_MS;
         if (elapsed >= timeoutMs) {
           this.finalizeHostOutcome(ex, ex.enraged ? 'COUNTER_SMACK' : 'HIT');
@@ -234,7 +345,7 @@ export class OnlineMatchCoordinator {
       return;
     }
 
-    // Check Tension Clock hesitation (Host owns turn clock)
+    // 3. Tension Clock hesitation (Host owns turn clock)
     const snap = this.sim.getSnapshot();
     if (
       snap.tensionMs >= FRAME_DATA.TENSION_TOTAL_MS &&
@@ -243,7 +354,7 @@ export class OnlineMatchCoordinator {
     ) {
       const attacker = snap.turn;
       const defender: Side = attacker === 'left' ? 'right' : 'left';
-      const payload: OnlineOutcomePayload = {
+      this.broadcastOutcome({
         turnSeq: snap.turnSeq,
         outcome: 'HESITATED',
         attacker,
@@ -257,9 +368,25 @@ export class OnlineMatchCoordinator {
         cooldownMs: { left: snap.left.cooldownMs, right: snap.right.cooldownMs },
         flinchMs: { left: snap.left.flinchMs, right: snap.right.flinchMs },
         winner: null,
-      };
-      this.broadcastOutcome(payload);
+        hesitateReason: 'idle',
+      });
     }
+  }
+
+  private resetTransientState(): void {
+    this.pendingExchange = null;
+    this.attackArrivedAt = -1;
+    this.incomingAction = null;
+    this.incomingTurnSeq = -1;
+    this.coilStartedAt = -1;
+    this.coilSide = null;
+  }
+
+  private computeStartupMs(enraged: boolean, coiled: boolean): number {
+    if (coiled) {
+      return enraged ? ENRAGED_COILED_IMPACT_MS : COILED_SLAP_IMPACT_MS;
+    }
+    return enraged ? ENRAGED_SLAP_IMPACT_MS : NORMAL_SLAP_IMPACT_MS;
   }
 
   private openHostExchange(
@@ -267,15 +394,19 @@ export class OnlineMatchCoordinator {
     attacker: Side,
     action: 'slap' | 'fake',
     enraged: boolean,
+    coiled: boolean,
   ): void {
     const defender: Side = attacker === 'left' ? 'right' : 'left';
-    const startupMs = enraged ? ENRAGED_SLAP_IMPACT_MS : NORMAL_SLAP_IMPACT_MS;
+    const startupMs = this.computeStartupMs(enraged, coiled);
+    this.coilStartedAt = -1;
+    this.coilSide = null;
     this.pendingExchange = {
       turnSeq,
       attacker,
       defender,
       action,
       enraged,
+      coiled,
       startupMs,
       startedAt: this.nowFn(),
       resolved: false,
@@ -293,7 +424,7 @@ export class OnlineMatchCoordinator {
     const attacker = snap.turn;
     const defender: Side = attacker === 'left' ? 'right' : 'left';
 
-    // If no active attack or attacker is faking -> BAITED!
+    // Dodging while attacker is idle, coiling, or faking -> BAITED!
     if (
       !this.pendingExchange ||
       this.pendingExchange.resolved ||
@@ -302,7 +433,7 @@ export class OnlineMatchCoordinator {
       relMs < 0
     ) {
       const baitWord = this.rng() < 0.5 ? 'BAITED!' : 'PSYCH!';
-      const payload: OnlineOutcomePayload = {
+      this.broadcastOutcome({
         turnSeq,
         outcome: 'BAITED',
         attacker,
@@ -320,8 +451,7 @@ export class OnlineMatchCoordinator {
         },
         winner: null,
         baitWord,
-      };
-      this.broadcastOutcome(payload);
+      });
       return;
     }
 
@@ -337,7 +467,6 @@ export class OnlineMatchCoordinator {
     } else if (remainingToImpact > FRAME_DATA.PERFECT_DODGE_WINDOW_MS) {
       this.finalizeHostOutcome(ex, 'MISS', clampedRel);
     } else {
-      // Too late -> HIT!
       this.finalizeHostOutcome(ex, ex.enraged ? 'COUNTER_SMACK' : 'HIT', clampedRel);
     }
   }
@@ -410,7 +539,7 @@ export class OnlineMatchCoordinator {
       nextTurn = ex.defender;
     }
 
-    const payload: OnlineOutcomePayload = {
+    this.broadcastOutcome({
       turnSeq: ex.turnSeq,
       outcome,
       attacker: ex.attacker,
@@ -428,8 +557,7 @@ export class OnlineMatchCoordinator {
       reactionMs,
       butterfingers,
       wastedEnrage,
-    };
-    this.broadcastOutcome(payload);
+    });
   }
 
   private broadcastOutcome(payload: OnlineOutcomePayload): void {
@@ -462,9 +590,8 @@ export class OnlineMatchCoordinator {
           this.localRematchReady = false;
           this.remoteRematchReady = false;
           this.matchHasStarted = true;
-          this.pendingExchange = null;
-          this.incomingAction = null;
-          this.attackArrivedAt = -1;
+          this.lastResolvedTurnSeq = -1;
+          this.resetTransientState();
           this.sim.setExternalAuthority(true);
           this.sim.resetMatch(packet.ruleset, packet.startingTurn, true);
           this.callbacks.onMatchStarted?.(packet.startingTurn, packet.ruleset);
@@ -472,17 +599,36 @@ export class OnlineMatchCoordinator {
         break;
       }
 
+      case 'COIL_START': {
+        if (packet.side === this.getLocalSide()) return;
+        this.sim.triggerRemoteCoil(packet.side);
+        if (this.isHost()) {
+          this.coilStartedAt = this.nowFn();
+          this.coilSide = packet.side;
+        }
+        break;
+      }
+
       case 'ACTION': {
         if (packet.side === this.getLocalSide()) return;
+        this.coilStartedAt = -1;
+        this.coilSide = null;
         this.incomingAction = packet.action;
         this.incomingTurnSeq = packet.turnSeq;
         this.attackArrivedAt = this.nowFn();
         this.sim.triggerRemoteAction(packet.side, packet.action, {
           enraged: packet.enraged,
+          coiled: packet.coiled,
         });
 
         if (this.isHost()) {
-          this.openHostExchange(packet.turnSeq, packet.side, packet.action, packet.enraged);
+          this.openHostExchange(
+            packet.turnSeq,
+            packet.side,
+            packet.action,
+            packet.enraged,
+            packet.coiled,
+          );
         }
         break;
       }
@@ -500,6 +646,8 @@ export class OnlineMatchCoordinator {
         if (!this.isHost()) {
           this.incomingAction = null;
           this.attackArrivedAt = -1;
+          this.coilStartedAt = -1;
+          this.coilSide = null;
           this.sim.applyOnlineOutcome(packet.payload);
         }
         break;

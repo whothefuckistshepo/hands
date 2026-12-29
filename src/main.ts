@@ -44,6 +44,10 @@ class HandsApp {
   private lastFrameAt = 0;
   private lastTensionTickBucket = -1;
 
+  // Desktop online coil-hold timer (offline uses zero-lag windup->coil seamlessly!)
+  private onlineCoilTimer: number | null = null;
+  private onlineKeyHeld = false;
+
   constructor() {
     this.renderer = new CanvasRenderer(
       this.canvas,
@@ -53,7 +57,6 @@ class HandsApp {
         leftBack: null,
         rightFront: null,
         rightBack: null,
-        turnCircle: null,
       },
       this.vfx,
     );
@@ -65,7 +68,7 @@ class HandsApp {
       },
       onRematchRequest: () => {
         this.hud.setOpponentWantsRematch();
-        this.hud.showToast('Opponent wants a rematch!');
+        this.hud.showToast('OPPONENT WANTS A REMATCH');
       },
       onRulesetUpdated: (ruleset) => {
         this.ruleset = { ...ruleset };
@@ -81,7 +84,7 @@ class HandsApp {
             state === 'hosting',
           );
         } else if (state === 'connected_webrtc' || state === 'connected_local') {
-          this.hud.showToast(info ?? 'Opponent connected!');
+          this.hud.showToast(info ?? 'Opponent connected');
         } else if (state === 'disconnected') {
           this.hud.showToast(info ?? 'Opponent disconnected', 4000);
         }
@@ -94,7 +97,12 @@ class HandsApp {
 
     this.touch = new TouchInputController(
       this.canvas,
-      (side, action) => this.dispatchPlayerAction(side, action),
+      {
+        onAction: (side, action) => this.dispatchPlayerAction(side, action),
+        onCoilStart: (side) => this.dispatchCoilStart(side),
+        onCoilRelease: (side) => this.dispatchCoilRelease(side),
+        onCoilCancelFake: (side) => this.dispatchCoilCancelFake(side),
+      },
       () => ({
         mode: this.mode,
         localSide: this.getLocalSide(),
@@ -106,6 +114,7 @@ class HandsApp {
     this.lobby = new LobbyOverlay({
       onStartSolo: (tier, ruleset) => {
         this.unlockAudio();
+        this.touch.tryLockLandscape();
         this.cpu.setTier(tier);
         this.cpu.reset();
         this.ruleset = { ...ruleset };
@@ -116,22 +125,19 @@ class HandsApp {
         this.ruleset = { ...ruleset };
         this.startOfflineMatch('local');
       },
-      onStartTabletop: (ruleset) => {
-        this.unlockAudio();
-        this.ruleset = { ...ruleset };
-        this.startOfflineMatch('tabletop');
-      },
       onHostRoom: (ruleset) => {
         this.unlockAudio();
+        this.touch.tryLockLandscape();
         this.mode = 'online';
         this.ruleset = { ...ruleset };
         this.online.startSession();
         this.sim.setRuleset(ruleset);
         const code = this.transport.hostRoom(undefined, ruleset);
-        this.lobby.setRoomLiveStatus(code, 'Share this code with your friend!', true);
+        this.lobby.setRoomLiveStatus(code, 'Share this code with your friend', true);
       },
       onJoinRoom: (code) => {
         this.unlockAudio();
+        this.touch.tryLockLandscape();
         this.mode = 'online';
         this.online.startSession();
         const ok = this.transport.joinRoom(code);
@@ -143,52 +149,40 @@ class HandsApp {
         const code = this.transport.getRoomCode();
         if (!code) return;
         navigator.clipboard?.writeText(code).catch(() => {});
-        this.hud.showToast(`Copied code: ${code}`);
+        this.hud.showToast(`COPIED CODE: ${code}`);
       },
       onShareLink: () => {
         const code = this.transport.getRoomCode();
         if (!code) return;
         void shareOrCopyInvite(code).then((res) => {
-          if (res === 'copied') this.hud.showToast('Invite link copied!');
-          else if (res === 'failed') this.hud.showToast(`Room code: ${code}`);
+          if (res === 'copied') this.hud.showToast('INVITE LINK COPIED');
+          else if (res === 'failed') this.hud.showToast(`ROOM CODE: ${code}`);
         });
       },
-      onToggleSfx: () => {
-        const muted = this.sound.toggleSfxMute();
-        this.hud.updateAudioButtons(muted, this.sound.bgmMuted);
-        return muted;
-      },
-      onToggleBgm: () => {
-        this.unlockAudio();
-        const muted = this.sound.toggleBgmMute();
-        this.hud.updateAudioButtons(this.sound.sfxMuted, muted);
-        return muted;
-      },
-      onToggleHaptics: () => this.touch.toggleHaptics(),
       onCancelOnline: () => {
         this.online.stopSession();
         this.transport.disconnect();
       },
     });
 
-    this.lobby.setSfxMuted(this.sound.sfxMuted);
-    this.lobby.setBgmMuted(this.sound.bgmMuted);
-    this.lobby.setHapticsEnabled(this.touch.isHapticsEnabled());
-    this.hud.updateAudioButtons(this.sound.sfxMuted, this.sound.bgmMuted);
+    this.hud.updateAudioButtons(
+      this.sound.sfxMuted,
+      this.sound.bgmMuted,
+      this.touch.isHapticsEnabled(),
+    );
 
     this.bindChromeControls();
     this.bindKeyboardControls();
     this.bindResize();
 
-    // Put sim in idle preview state behind title card
+    // Open directly onto live pixel sky with idle breathing hands behind title
     this.sim.resetMatch(DEFAULT_RULESET, 'left', false);
 
-    // Load original extracted sprites
     void loadGameAssets().then((assets) => {
       this.renderer.setAssets(assets);
     });
 
-    // Auto-jump into Room Code Join view when opened from an invite link (?room=XXXX)
+    // Auto-join from ?room=XXXX invite link
     const inviteCode = readRoomCodeFromUrl();
     if (inviteCode) {
       this.lobby.showOnlineView(inviteCode);
@@ -198,7 +192,6 @@ class HandsApp {
       this.lobby.setRoomLiveStatus(inviteCode, `Joining room ${inviteCode}...`, false);
     }
 
-    // Register offline PWA service worker in production builds
     if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -214,13 +207,19 @@ class HandsApp {
   }
 
   private getLocalSide(): Side {
-    if (this.mode === 'online') {
-      return this.online.getLocalSide();
+    return this.mode === 'online' ? this.online.getLocalSide() : 'left';
+  }
+
+  private clearOnlineHoldTimer(): void {
+    if (this.onlineCoilTimer !== null) {
+      window.clearTimeout(this.onlineCoilTimer);
+      this.onlineCoilTimer = null;
     }
-    return 'left';
+    this.onlineKeyHeld = false;
   }
 
   private startOfflineMatch(mode: GameMode): void {
+    this.clearOnlineHoldTimer();
     this.online.stopSession();
     this.transport.disconnect();
     this.sim.setExternalAuthority(false);
@@ -234,10 +233,10 @@ class HandsApp {
     this.mode = mode;
     this.inLobby = false;
     this.lastTensionTickBucket = -1;
+    this.clearOnlineHoldTimer();
     this.vfx.clear();
     this.sound.setBgmIntensity('normal');
 
-    this.renderer.setVerticalMode(mode === 'tabletop');
     this.renderer.resize();
     this.lobby.hide();
     this.hud.showMatchChrome(
@@ -260,19 +259,19 @@ class HandsApp {
           : starter === 'left'
             ? 'LEFT STARTS!'
             : 'RIGHT STARTS!';
-    this.hud.showCallout(startMsg, COLORS.defaultStatus, false, 1100);
+    this.hud.showCallout(startMsg, COLORS.defaultStatus, false, 1050);
   }
 
   private returnToMenu(): void {
     this.inLobby = true;
+    this.clearOnlineHoldTimer();
     this.online.stopSession();
     this.transport.disconnect();
     this.vfx.clear();
     this.sound.setBgmIntensity('normal');
-    this.renderer.setVerticalMode(false);
     this.renderer.resize();
     this.hud.hideMatchChrome();
-    this.touch.hideDeck();
+    this.touch.hideCues();
     this.sim.resetMatch(this.ruleset, 'left', false);
     this.lobby.showMainView();
     this.lobby.show();
@@ -302,6 +301,46 @@ class HandsApp {
     this.sim.submitAction(side, action);
   }
 
+  private dispatchCoilStart(side: Side): void {
+    this.unlockAudio();
+    if (this.inLobby || !this.sim.isActive() || this.sim.isGameOver()) return;
+
+    if (this.mode === 'online') {
+      if (side !== this.online.getLocalSide()) return;
+      this.online.startLocalCoil();
+      return;
+    }
+
+    if (this.mode === 'solo' && side !== 'left') return;
+    this.sim.startCoil(side);
+  }
+
+  private dispatchCoilRelease(side: Side): void {
+    if (this.inLobby || !this.sim.isActive() || this.sim.isGameOver()) return;
+
+    if (this.mode === 'online') {
+      if (side !== this.online.getLocalSide()) return;
+      this.online.releaseLocalCoil();
+      return;
+    }
+
+    if (this.mode === 'solo' && side !== 'left') return;
+    this.sim.releaseCoil(side);
+  }
+
+  private dispatchCoilCancelFake(side: Side): void {
+    if (this.inLobby || !this.sim.isActive() || this.sim.isGameOver()) return;
+
+    if (this.mode === 'online') {
+      if (side !== this.online.getLocalSide()) return;
+      this.online.cancelLocalCoilToFake();
+      return;
+    }
+
+    if (this.mode === 'solo' && side !== 'left') return;
+    this.sim.cancelCoilToFake(side);
+  }
+
   private bindChromeControls(): void {
     document.getElementById('btn-menu')!.addEventListener('click', () => this.returnToMenu());
     document.getElementById('btn-winner-menu')!.addEventListener('click', () => this.returnToMenu());
@@ -309,26 +348,32 @@ class HandsApp {
 
     document.getElementById('btn-sfx')!.addEventListener('click', () => {
       const m = this.sound.toggleSfxMute();
-      this.hud.updateAudioButtons(m, this.sound.bgmMuted);
-      this.lobby.setSfxMuted(m);
+      this.hud.updateAudioButtons(m, this.sound.bgmMuted, this.touch.isHapticsEnabled());
     });
     document.getElementById('btn-bgm')!.addEventListener('click', () => {
       this.unlockAudio();
       const m = this.sound.toggleBgmMute();
-      this.hud.updateAudioButtons(this.sound.sfxMuted, m);
-      this.lobby.setBgmMuted(m);
+      this.hud.updateAudioButtons(this.sound.sfxMuted, m, this.touch.isHapticsEnabled());
+    });
+    document.getElementById('btn-haptics')!.addEventListener('click', () => {
+      const on = this.touch.toggleHaptics();
+      this.hud.updateAudioButtons(this.sound.sfxMuted, this.sound.bgmMuted, on);
     });
     document.getElementById('hud-room-badge')!.addEventListener('click', () => {
       const code = this.transport.getRoomCode();
       if (code) {
         void shareOrCopyInvite(code).then((r) => {
-          this.hud.showToast(r === 'copied' ? 'Invite link copied!' : `Code: ${code}`);
+          this.hud.showToast(r === 'copied' ? 'INVITE LINK COPIED' : `ROOM ${code}`);
         });
       }
     });
   }
 
   private bindKeyboardControls(): void {
+    const isOnlineAttackKey = (k: string) => k === 'f' || k === 'j' || k === ' ';
+    const isOnlineFakeKey = (k: string) => k === 's' || k === 'l';
+    const isOnlineDodgeKey = (k: string) => k === 'd' || k === 'k';
+
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       if (document.activeElement instanceof HTMLInputElement) return;
@@ -336,8 +381,7 @@ class HandsApp {
       const key = e.key.toLowerCase();
       if (key === 'm') {
         const m = this.sound.toggleSfxMute();
-        this.hud.updateAudioButtons(m, this.sound.bgmMuted);
-        this.lobby.setSfxMuted(m);
+        this.hud.updateAudioButtons(m, this.sound.bgmMuted, this.touch.isHapticsEnabled());
         return;
       }
 
@@ -348,7 +392,6 @@ class HandsApp {
 
       if (this.inLobby) return;
 
-      // Instant rematch on match end (original V key + Space!)
       if (this.sim.isGameOver()) {
         if (key === 'v' || key === ' ') {
           e.preventDefault();
@@ -357,28 +400,80 @@ class HandsApp {
         return;
       }
 
-      // Online PvP allows either F/D/S or J/K/L to control your own hand comfortably!
+      // --- ONLINE PVP KEYBOARD (Tap = Quick Slap, Hold >115ms = Live Coil -> Release = Snap!) ---
       if (this.mode === 'online') {
         const local = this.online.getLocalSide();
-        if (key === 'f' || key === 'j' || key === ' ') {
+        if (isOnlineAttackKey(key)) {
           e.preventDefault();
-          this.dispatchPlayerAction(local, 'slap');
-        } else if (key === 'd' || key === 'k') {
-          this.dispatchPlayerAction(local, 'dodge');
-        } else if (key === 's' || key === 'l') {
+          if (this.sim.getTurn() === local && this.sim.canCoil(local)) {
+            this.unlockAudio();
+            this.onlineKeyHeld = true;
+            this.clearOnlineHoldTimer();
+            this.onlineKeyHeld = true;
+            this.onlineCoilTimer = window.setTimeout(() => {
+              this.onlineCoilTimer = null;
+              if (this.onlineKeyHeld && this.sim.canCoil(local)) {
+                this.online.startLocalCoil();
+              }
+            }, 115);
+          }
+        } else if (isOnlineFakeKey(key)) {
+          this.clearOnlineHoldTimer();
           this.dispatchPlayerAction(local, 'fake');
+        } else if (isOnlineDodgeKey(key)) {
+          this.dispatchPlayerAction(local, 'dodge');
         }
         return;
       }
 
-      // Left / P1 original Unity bindings: F = Slap, D = Dodge, S = Fake
-      if (key === 'f') this.dispatchPlayerAction('left', 'slap');
-      else if (key === 'd') this.dispatchPlayerAction('left', 'dodge');
-      else if (key === 's') this.dispatchPlayerAction('left', 'fake');
-      // Right / P2 original Unity bindings: J = Slap, K = Dodge, L = Fake
-      else if (key === 'j') this.dispatchPlayerAction('right', 'slap');
-      else if (key === 'k') this.dispatchPlayerAction('right', 'dodge');
-      else if (key === 'l') this.dispatchPlayerAction('right', 'fake');
+      // --- OFFLINE (SOLO & LOCAL 1V1) ZERO-LAG TAP-OR-HOLD ---
+      // Pressing F/J immediately starts the 115ms gather; if still held at 115ms, sim enters Coil!
+      if (key === 'f') {
+        this.sim.setAttackHold('left', true);
+        this.dispatchPlayerAction('left', 'slap');
+      } else if (key === 'd') {
+        this.dispatchPlayerAction('left', 'dodge');
+      } else if (key === 's') {
+        this.sim.setAttackHold('left', false);
+        this.dispatchPlayerAction('left', 'fake');
+      } else if (key === 'j' && this.mode === 'local') {
+        this.sim.setAttackHold('right', true);
+        this.dispatchPlayerAction('right', 'slap');
+      } else if (key === 'k' && this.mode === 'local') {
+        this.dispatchPlayerAction('right', 'dodge');
+      } else if (key === 'l' && this.mode === 'local') {
+        this.sim.setAttackHold('right', false);
+        this.dispatchPlayerAction('right', 'fake');
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const key = e.key.toLowerCase();
+      if (this.inLobby) return;
+
+      if (this.mode === 'online' && isOnlineAttackKey(key)) {
+        const local = this.online.getLocalSide();
+        const wasWaitingToCoil = this.onlineCoilTimer !== null;
+        this.clearOnlineHoldTimer();
+        if (this.sim.getHand(local).phase === 'coil') {
+          this.online.releaseLocalCoil();
+        } else if (wasWaitingToCoil) {
+          this.online.submitLocalAction('slap');
+        }
+        return;
+      }
+
+      if (key === 'f') {
+        this.sim.setAttackHold('left', false);
+        if (this.sim.getHand('left').phase === 'coil') {
+          this.dispatchCoilRelease('left');
+        }
+      } else if (key === 'j' && this.mode === 'local') {
+        this.sim.setAttackHold('right', false);
+        if (this.sim.getHand('right').phase === 'coil') {
+          this.dispatchCoilRelease('right');
+        }
+      }
     });
   }
 
@@ -395,7 +490,6 @@ class HandsApp {
 
     this.vfx.update(dtMs);
 
-    // Pause simulation during hitstop freeze frames for crisp fighting-game punch!
     if (this.vfx.hitStopMs <= 0) {
       if (this.mode === 'solo' && !this.inLobby) {
         this.cpu.update(this.sim, dtMs);
@@ -415,7 +509,7 @@ class HandsApp {
 
     if (!this.inLobby) {
       this.hud.update(snap);
-      this.touch.updateDeck(snap, this.mode, this.getLocalSide());
+      this.touch.updateGestureCues(snap, this.mode, this.getLocalSide());
     }
 
     requestAnimationFrame((t) => this.loop(t));
@@ -427,11 +521,11 @@ class HandsApp {
       return;
     }
     const elapsed = tensionMs - FRAME_DATA.TENSION_GRACE_MS;
-    const step = elapsed > 2000 ? 350 : 600;
+    const step = elapsed > 1600 ? 340 : 600;
     const bucket = Math.floor(elapsed / step);
     if (bucket !== this.lastTensionTickBucket) {
       this.lastTensionTickBucket = bucket;
-      this.sound.playTensionTick(elapsed > 2000);
+      this.sound.playTensionTick(elapsed > 1600);
     }
   }
 
@@ -440,11 +534,18 @@ class HandsApp {
 
     for (const ev of events) {
       switch (ev.type) {
+        case 'COIL_START':
+          this.sound.playCoilCue();
+          break;
+
         case 'SLAP_START':
-          this.sound.play('dodge', ev.enraged ? 0.65 : 0.42, ev.enraged ? 1.15 : 0.9, ev.enraged ? 1.3 : 1.05);
           if (this.mode === 'solo' && ev.side === 'left') {
             this.cpu.recordOpponentAttack(false);
           }
+          break;
+
+        case 'SLAP_COMMIT':
+          this.sound.playCommitSnap(ev.enraged, ev.coiled);
           break;
 
         case 'FAKE_START':
@@ -459,11 +560,10 @@ class HandsApp {
           break;
 
         case 'DODGE_START': {
-          this.sound.play('dodge', 0.45, 1.05, 1.25);
+          this.sound.play('dodge', 0.44, 1.05, 1.24);
           const pos = ev.side === 'left' ? layout.leftRest : layout.rightRest;
-          const dirX = layout.vertical ? 0 : ev.side === 'left' ? 1 : -1;
-          const dirY = layout.vertical ? (ev.side === 'left' ? -1 : 1) : 0;
-          this.vfx.triggerDodgeDust(pos.x, pos.y, dirX, dirY);
+          const dirX = ev.side === 'left' ? 1 : -1;
+          this.vfx.triggerDodgeDust(pos.x, pos.y, dirX);
           break;
         }
 
@@ -505,11 +605,11 @@ class HandsApp {
 
         case 'HESITATED':
           this.sound.playMiss();
-          this.hud.showCallout('HESITATED!', COLORS.wasted, false, 950);
+          this.hud.showCallout(ev.callout, ev.calloutColor, false, 950);
           break;
 
         case 'SHUTDOWN':
-          this.hud.showToast(`SHUTDOWN! (${ev.brokenStreak} streak broken)`);
+          this.hud.showToast(`SHUTDOWN! (${ev.brokenStreak} STREAK BROKEN)`);
           break;
 
         case 'MATCH_POINT':

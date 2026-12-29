@@ -1,13 +1,13 @@
 {
   "name": "HANDS!",
   "short_name": "HANDS!",
-  "description": "Arcade Red Hands reflex & mind-game with Solo vs AI, Local/Tabletop 2P, and Room-Code Online PvP.",
+  "description": "HANDS! — Arcade Red Hands reflex & mind-game. Full-screen 16:9 PvP with Room-Code WebRTC.",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
-  "orientation": "any",
+  "display": "fullscreen",
+  "orientation": "landscape",
   "background_color": "#2FA7E0",
-  "theme_color": "#0099EE",
+  "theme_color": "#2FA7E0",
   "icons": [
     {
       "src": "./icons/icon-192.png",

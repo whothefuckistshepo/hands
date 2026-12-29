@@ -4,7 +4,6 @@ export interface LoadedAssets {
   leftBack: HTMLImageElement | null;
   rightFront: HTMLImageElement | null;
   rightBack: HTMLImageElement | null;
-  turnCircle: HTMLImageElement | null;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
@@ -17,15 +16,13 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 export async function loadGameAssets(): Promise<LoadedAssets> {
-  const [pixelSky, leftFront, leftBack, rightFront, rightBack, turnCircle] =
-    await Promise.all([
-      loadImage('./assets/sprites/pixel_sky.png'),
-      loadImage('./assets/sprites/left_hand_front.png'),
-      loadImage('./assets/sprites/left_hand_back.png'),
-      loadImage('./assets/sprites/right_hand_front.png'),
-      loadImage('./assets/sprites/right_hand_back.png'),
-      loadImage('./assets/sprites/turn_circle.png'),
-    ]);
+  const [pixelSky, leftFront, leftBack, rightFront, rightBack] = await Promise.all([
+    loadImage('./assets/sprites/pixel_sky.png'),
+    loadImage('./assets/sprites/left_hand_front.png'),
+    loadImage('./assets/sprites/left_hand_back.png'),
+    loadImage('./assets/sprites/right_hand_front.png'),
+    loadImage('./assets/sprites/right_hand_back.png'),
+  ]);
 
-  return { pixelSky, leftFront, leftBack, rightFront, rightBack, turnCircle };
+  return { pixelSky, leftFront, leftBack, rightFront, rightBack };
 }

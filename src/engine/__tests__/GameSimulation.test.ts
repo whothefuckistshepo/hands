@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { FRAME_DATA, MOTION_NORMS, NORMAL_SLAP_IMPACT_MS } from '../constants';
+import {
+  COILED_SLAP_IMPACT_MS,
+  FRAME_DATA,
+  MOTION_NORMS,
+  NORMAL_SLAP_IMPACT_MS,
+} from '../constants';
 import { CpuBrain } from '../CpuBrain';
 import { GameSimulation } from '../GameSimulation';
 
@@ -12,12 +17,9 @@ function stepMs(sim: GameSimulation, ms: number): void {
   }
 }
 
-describe('GameSimulation — Unity bug regressions & fighting-game design', () => {
-  it('fixes Left dodge bug: both Left and Right hands dodge symmetrically', () => {
+describe('GameSimulation — 2-layer tells, Coil & Snap, and Unity bug fixes', () => {
+  it('both Left and Right hands dodge symmetrically', () => {
     const simLeft = new GameSimulation(() => 0.1);
-    simLeft.resetMatch({ targetScore: 5 }, 'right', true);
-    expect(simLeft.submitAction('left', 'dodge')).toBe(true);
-    // Avoid BAITED only checking dodge motion via slapping first
     simLeft.resetMatch({ targetScore: 5 }, 'right', true);
     expect(simLeft.submitAction('right', 'slap')).toBe(true);
     expect(simLeft.submitAction('left', 'dodge')).toBe(true);
@@ -39,20 +41,63 @@ describe('GameSimulation — Unity bug regressions & fighting-game design', () =
     const sim = new GameSimulation(() => 0.2);
     sim.resetMatch({ targetScore: 5 }, 'left', true);
     sim.submitAction('left', 'slap');
-    stepMs(sim, 30);
+    stepMs(sim, 20);
     expect(sim.submitAction('right', 'dodge')).toBe(true);
-    stepMs(sim, FRAME_DATA.DODGE_EVADE_MS + FRAME_DATA.DODGE_RETURN_MS + 40);
-    expect(sim.getHand('right').cooldownMs).toBeGreaterThan(300);
-    // Turn swapped to right after miss, verify cooldown still blocks on defender side
-    const sim2 = new GameSimulation(() => 0.2);
+    stepMs(sim, FRAME_DATA.DODGE_EVADE_MS + FRAME_DATA.DODGE_RETURN_MS + 50);
+    expect(sim.getHand('right').cooldownMs).toBeGreaterThan(400);
+    expect(sim.getHand('right').cooldownMs).toBeLessThanOrEqual(FRAME_DATA.DODGE_COOLDOWN_MS);
+  });
+
+  it('emits SLAP_COMMIT + fingertip gleam at 115ms (200ms fair visual read window)', () => {
+    const sim = new GameSimulation(() => 0.5);
+    sim.resetMatch({ targetScore: 5 }, 'left', true);
+    expect(sim.submitAction('left', 'slap')).toBe(true);
+    stepMs(sim, 100);
+    expect(sim.getHand('left').gleamMs).toBe(0);
+    stepMs(sim, 30);
+    expect(sim.getHand('left').gleamMs).toBeGreaterThan(0);
+    expect(sim.drainEvents().some((e) => e.type === 'SLAP_COMMIT')).toBe(true);
+  });
+
+  it('supports Hold-to-Coil -> fast 215ms Snap Slap, Fake Cancel, Bait on Coil, and Over-Coil cramp', () => {
+    // 1. Seamless zero-lag hold: hold F through 115ms windup -> enters coil -> release -> fast Snap Slap hits!
+    const sim = new GameSimulation(() => 0.2);
+    sim.resetMatch({ targetScore: 5 }, 'left', true);
+    sim.setAttackHold('left', true);
+    expect(sim.submitAction('left', 'slap')).toBe(true);
+    stepMs(sim, FRAME_DATA.SLAP_WINDUP_MS + 35);
+    expect(sim.getHand('left').phase).toBe('coil');
+
+    stepMs(sim, 250);
+    sim.setAttackHold('left', false);
+    expect(sim.releaseCoil('left')).toBe(true);
+    expect(sim.getHand('left').isCoiledSnap).toBe(true);
+    expect(sim.getHand('left').gleamMs).toBe(FRAME_DATA.GLEAM_DURATION_MS);
+    stepMs(sim, COILED_SLAP_IMPACT_MS + 60);
+    expect(sim.getSnapshot().scores.left).toBe(1);
+
+    // 2. Dodging while attacker is Coiled triggers BAITED flinch lockout!
+    const sim2 = new GameSimulation(() => 0.1);
     sim2.resetMatch({ targetScore: 5 }, 'left', true);
-    sim2.submitAction('left', 'slap');
-    stepMs(sim2, 20);
-    sim2.submitAction('right', 'dodge');
-    // Force turn stays left by checking cooldownMs directly after return completes
-    stepMs(sim2, FRAME_DATA.DODGE_EVADE_MS + FRAME_DATA.DODGE_RETURN_MS + 50);
-    expect(sim2.getHand('right').cooldownMs).toBeGreaterThan(400);
-    expect(sim2.getHand('right').cooldownMs).toBeLessThanOrEqual(FRAME_DATA.DODGE_COOLDOWN_MS);
+    expect(sim2.startCoil('left')).toBe(true);
+    stepMs(sim2, 180);
+    expect(sim2.submitAction('right', 'dodge')).toBe(true);
+    expect(sim2.drainEvents().some((e) => e.type === 'BAITED')).toBe(true);
+    expect(sim2.getHand('right').flinchMs).toBe(FRAME_DATA.BAITED_FLINCH_MS);
+
+    // 3. Cancel coil straight into Fake
+    expect(sim2.cancelCoilToFake('left')).toBe(true);
+    expect(sim2.getHand('left').phase).toBe('fake_twitch');
+
+    // 4. Holding coil past COIL_MAX_MS cramps & flips turn
+    const sim3 = new GameSimulation(() => 0.1);
+    sim3.resetMatch({ targetScore: 5 }, 'left', true);
+    expect(sim3.startCoil('left')).toBe(true);
+    stepMs(sim3, FRAME_DATA.COIL_MAX_MS + 60);
+    expect(sim3.getTurn()).toBe('right');
+    expect(sim3.drainEvents().some((e) => e.type === 'HESITATED' && e.reason === 'overcoil')).toBe(
+      true,
+    );
   });
 
   it('never registers a hit on Fake and enforces 3-fake fatigue cap', () => {
@@ -66,25 +111,19 @@ describe('GameSimulation — Unity bug regressions & fighting-game design', () =
       expect(sim.getTurn()).toBe('left');
     }
 
-    // 4th fake must be rejected with FAKE_FATIGUE
     expect(sim.submitAction('left', 'fake')).toBe(false);
-    const events = sim.drainEvents();
-    expect(events.some((e) => e.type === 'FAKE_FATIGUE')).toBe(true);
+    expect(sim.drainEvents().some((e) => e.type === 'FAKE_FATIGUE')).toBe(true);
   });
 
-  it('triggers BAITED flinch lockout when dodging during Fake, allowing guaranteed punish slap', () => {
+  it('triggers BAITED flinch lockout on Fake and allows guaranteed punish slap', () => {
     const sim = new GameSimulation(() => 0.0);
     sim.resetMatch({ targetScore: 5 }, 'left', true);
     sim.submitAction('left', 'fake');
     stepMs(sim, 80);
     expect(sim.submitAction('right', 'dodge')).toBe(true);
-
-    const baitEvents = sim.drainEvents();
-    expect(baitEvents.some((e) => e.type === 'BAITED')).toBe(true);
-    expect(sim.getHand('right').flinchMs).toBe(FRAME_DATA.BAITED_FLINCH_MS);
+    expect(sim.drainEvents().some((e) => e.type === 'BAITED')).toBe(true);
     expect(sim.canAct('right', 'dodge')).toBe(false);
 
-    // Wait for fake to return, then slap immediately into the flinch lockout
     stepMs(sim, FRAME_DATA.FAKE_WINDUP_MS + FRAME_DATA.FAKE_TWITCH_MS + FRAME_DATA.FAKE_RETURN_MS);
     expect(sim.submitAction('left', 'slap')).toBe(true);
     stepMs(sim, NORMAL_SLAP_IMPACT_MS + 80);
@@ -96,52 +135,46 @@ describe('GameSimulation — Unity bug regressions & fighting-game design', () =
     const sim = new GameSimulation(() => 0.5);
     sim.resetMatch({ targetScore: 5, counterDoublePoints: true }, 'left', true);
     sim.submitAction('left', 'slap');
-    // Step into the final 115ms Perfect Dodge window (e.g., 190ms elapsed out of 260ms)
-    stepMs(sim, 190);
+    // Final 105ms Perfect Dodge window out of 315ms Quick Slap -> 240ms elapsed (75ms remaining)
+    stepMs(sim, 240);
     expect(sim.submitAction('right', 'dodge')).toBe(true);
 
-    const evs = sim.drainEvents();
-    expect(evs.some((e) => e.type === 'PERFECT_DODGE')).toBe(true);
+    expect(sim.drainEvents().some((e) => e.type === 'PERFECT_DODGE')).toBe(true);
     expect(sim.getHand('right').cooldownMs).toBe(0);
     expect(sim.getHand('right').enragedMs).toBe(FRAME_DATA.ENRAGED_DURATION_MS);
     expect(sim.getTurn()).toBe('right');
 
-    // Wait for dodge return & unleash Enraged Counter-Smack!
     stepMs(sim, FRAME_DATA.DODGE_EVADE_MS + FRAME_DATA.DODGE_RETURN_MS + 30);
     expect(sim.submitAction('right', 'slap')).toBe(true);
-    stepMs(sim, 260);
-    const hitEvs = sim.drainEvents();
-    expect(hitEvs.some((e) => e.type === 'COUNTER_SMACK')).toBe(true);
+    stepMs(sim, 280);
+    expect(sim.drainEvents().some((e) => e.type === 'COUNTER_SMACK')).toBe(true);
     expect(sim.getSnapshot().scores.right).toBe(2);
     expect(sim.getHand('right').enragedMs).toBe(0);
 
-    // Verify Enraged timer cleanly expires when unused (fixes dead Unity countdown bug!)
+    // Enraged cleanly expires if unused
     sim.resetMatch({ targetScore: 5 }, 'left', true);
     sim.submitAction('left', 'slap');
-    stepMs(sim, 190);
+    stepMs(sim, 240);
     sim.submitAction('right', 'dodge');
     stepMs(sim, FRAME_DATA.ENRAGED_DURATION_MS + 100);
     expect(sim.getHand('right').enragedMs).toBe(0);
   });
 
-  it('supports Butterfingers (-1, min 0) modifier and Tension Clock hesitation flip', () => {
+  it('supports Butterfingers (-1, min 0) and Tension Clock hesitation flip', () => {
     const sim = new GameSimulation(() => 0.5);
     sim.resetMatch({ targetScore: 5, butterfingers: true }, 'left', true);
-    // Score once first
     sim.submitAction('left', 'slap');
-    stepMs(sim, 360);
+    stepMs(sim, NORMAL_SLAP_IMPACT_MS + 100);
     expect(sim.getSnapshot().scores.left).toBe(1);
 
-    // Wait for recoil + idle then slap & get dodged cleanly
     stepMs(sim, 600);
     sim.submitAction('left', 'slap');
     stepMs(sim, 25);
     sim.submitAction('right', 'dodge');
-    stepMs(sim, 450);
+    stepMs(sim, 500);
     expect(sim.getSnapshot().scores.left).toBe(0);
     expect(sim.drainEvents().some((e) => e.type === 'MISS' && e.butterfingers)).toBe(true);
 
-    // Tension Clock expiration flips turn
     stepMs(sim, FRAME_DATA.TENSION_TOTAL_MS + 120);
     expect(sim.getTurn()).toBe('left');
     expect(sim.drainEvents().some((e) => e.type === 'HESITATED')).toBe(true);
@@ -162,7 +195,7 @@ describe('GameSimulation — Unity bug regressions & fighting-game design', () =
       const cpuR = new CpuBrain('right', tier, makeRng(99));
       sim.resetMatch({ targetScore: 3 as 5 }, 'left', true);
       let ticks = 0;
-      while (!sim.isGameOver() && ticks < 4000) {
+      while (!sim.isGameOver() && ticks < 4500) {
         cpuL.update(sim, 16.67);
         cpuR.update(sim, 16.67);
         sim.step(16.67);

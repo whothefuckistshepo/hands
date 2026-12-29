@@ -1,53 +1,28 @@
 import { COLORS } from '../engine/constants';
 import type { Side } from '../engine/types';
 
-interface SparkWedge {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  angle: number;
-  length: number;
-  width: number;
-  life: number;
-  maxLife: number;
-  fill: string;
-}
-
-interface ImpactRing {
-  x: number;
-  y: number;
-  radius: number;
-  maxRadius: number;
-  color: string;
-  outline: string;
-  lineWidth: number;
-  life: number;
-  maxLife: number;
-}
-
-interface PuffParticle {
+interface PixelParticle {
   x: number;
   y: number;
   vx: number;
   vy: number;
   size: number;
   color: string;
-  stroke: boolean;
   life: number;
   maxLife: number;
   gravity: number;
+  drag: number;
 }
 
-interface PopGlyph {
+interface ShockRing {
   x: number;
   y: number;
-  vy: number;
-  text: string;
+  radius: number;
+  maxRadius: number;
   color: string;
+  lineWidth: number;
   life: number;
   maxLife: number;
-  scale: number;
 }
 
 export interface Afterimage {
@@ -63,8 +38,9 @@ export interface Afterimage {
 }
 
 /**
- * Independent, non-canceling Juice & Comic VFX manager!
- * Fixes the original Unity CameraShake bug where FlashScreen() called StopAllCoroutines().
+ * Authentic pixel-art VFX & non-canceling game-feel juice manager.
+ * Zero cartoon outlines or comic bubbles — pure crisp square pixel particles,
+ * borderless shockwaves, hitstop, camera shake, screen flash, and punch-zoom.
  */
 export class VfxSystem {
   public shakeTimeMs = 0;
@@ -80,14 +56,11 @@ export class VfxSystem {
   public hitStopMs = 0;
   public zoomBoost = 0;
 
-  public sparks: SparkWedge[] = [];
-  public rings: ImpactRing[] = [];
-  public puffs: PuffParticle[] = [];
-  public glyphs: PopGlyph[] = [];
+  public pixels: PixelParticle[] = [];
+  public rings: ShockRing[] = [];
   public afterimages: Afterimage[] = [];
 
   public update(dtMs: number): void {
-    // Hitstop pauses gameplay simulation, NOT visual flash/shake decay
     if (this.hitStopMs > 0) {
       this.hitStopMs = Math.max(0, this.hitStopMs - dtMs);
     }
@@ -110,41 +83,24 @@ export class VfxSystem {
 
     const dt = dtMs / 1000;
 
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.life += dtMs;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.vx *= 0.92;
-      s.vy *= 0.92;
-      if (s.life >= s.maxLife) this.sparks.splice(i, 1);
+    for (let i = this.pixels.length - 1; i >= 0; i--) {
+      const p = this.pixels[i];
+      p.life += dtMs;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.vx *= p.drag;
+      p.vy *= p.drag;
+      if (p.life >= p.maxLife) this.pixels.splice(i, 1);
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
       r.life += dtMs;
-      const p = Math.min(1, r.life / r.maxLife);
-      const eased = 1 - Math.pow(1 - p, 3);
+      const prog = Math.min(1, r.life / r.maxLife);
+      const eased = 1 - Math.pow(1 - prog, 3);
       r.radius = r.maxRadius * eased;
       if (r.life >= r.maxLife) this.rings.splice(i, 1);
-    }
-
-    for (let i = this.puffs.length - 1; i >= 0; i--) {
-      const p = this.puffs[i];
-      p.life += dtMs;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += p.gravity * dt;
-      p.vx *= 0.95;
-      if (p.life >= p.maxLife) this.puffs.splice(i, 1);
-    }
-
-    for (let i = this.glyphs.length - 1; i >= 0; i--) {
-      const g = this.glyphs[i];
-      g.life += dtMs;
-      g.y += g.vy * dt;
-      g.vy *= 0.92;
-      if (g.life >= g.maxLife) this.glyphs.splice(i, 1);
     }
 
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
@@ -170,10 +126,8 @@ export class VfxSystem {
     this.flashAlpha = 0;
     this.hitStopMs = 0;
     this.zoomBoost = 0;
-    this.sparks = [];
+    this.pixels = [];
     this.rings = [];
-    this.puffs = [];
-    this.glyphs = [];
     this.afterimages = [];
   }
 
@@ -184,30 +138,29 @@ export class VfxSystem {
     isCounter: boolean,
     isKO: boolean,
   ): void {
-    const col = attacker === 'left' ? COLORS.leftHitFlash : COLORS.rightHitFlash;
-    this.shakeDurationMs = isKO ? 320 : isCounter ? 240 : 165;
+    const sideCol = attacker === 'left' ? COLORS.leftHitFlash : COLORS.rightHitFlash;
+    this.shakeDurationMs = isKO ? 310 : isCounter ? 235 : 165;
     this.shakeTimeMs = this.shakeDurationMs;
-    this.shakeMagnitude = isKO ? 22 : isCounter ? 17 : 12;
+    this.shakeMagnitude = isKO ? 20 : isCounter ? 15 : 11;
 
-    this.flashColor = isCounter ? COLORS.counterSmack : col;
-    this.flashDurationMs = isKO ? 260 : 175;
+    this.flashColor = isCounter ? COLORS.counterSmack : sideCol;
+    this.flashDurationMs = isKO ? 250 : 170;
     this.flashTimeMs = this.flashDurationMs;
-    this.flashPeakAlpha = isKO ? 0.55 : isCounter ? 0.45 : 0.34;
+    this.flashPeakAlpha = isKO ? 0.5 : isCounter ? 0.42 : 0.3;
 
-    this.hitStopMs = isKO ? 125 : isCounter ? 110 : 72;
-    this.zoomBoost = isKO ? 0.085 : isCounter ? 0.068 : 0.042;
+    this.hitStopMs = isKO ? 120 : isCounter ? 105 : 70;
+    this.zoomBoost = isKO ? 0.08 : isCounter ? 0.062 : 0.038;
 
-    // Comic starburst ring
+    // Clean borderless impact shockwave
     this.rings.push({
       x,
       y,
-      radius: 12,
-      maxRadius: isCounter ? 195 : 145,
-      color: isCounter ? COLORS.posterYellow : '#FFFFFF',
-      outline: COLORS.inkBlack,
-      lineWidth: isCounter ? 10 : 7,
+      radius: 10,
+      maxRadius: isCounter ? 185 : 135,
+      color: isCounter ? COLORS.counterSmack : '#FFFFFF',
+      lineWidth: isCounter ? 7 : 5,
       life: 0,
-      maxLife: isCounter ? 360 : 280,
+      maxLife: isCounter ? 330 : 250,
     });
 
     if (isCounter) {
@@ -215,163 +168,141 @@ export class VfxSystem {
         x,
         y,
         radius: 6,
-        maxRadius: 245,
-        color: COLORS.counterSmack,
-        outline: COLORS.inkBlack,
-        lineWidth: 6,
+        maxRadius: 230,
+        color: COLORS.scoreSlam,
+        lineWidth: 4,
         life: 0,
-        maxLife: 430,
+        maxLife: 400,
       });
     }
 
-    // Poster-inspired tapered black-outlined yellow kinetic spark wedges!
-    const sparkCount = isCounter ? 16 : 11;
-    for (let i = 0; i < sparkCount; i++) {
-      const ang = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.32;
-      const spd = (isCounter ? 520 : 380) + Math.random() * 340;
-      this.sparks.push({
-        x,
-        y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        angle: ang,
-        length: (isCounter ? 44 : 30) + Math.random() * 28,
-        width: (isCounter ? 9 : 6.5) + Math.random() * 4,
-        life: 0,
-        maxLife: 260 + Math.random() * 190,
-        fill: i % 3 === 0 ? '#FFFFFF' : i % 4 === 0 && isCounter ? COLORS.counterSmack : COLORS.posterYellow,
-      });
-    }
-
-    // Impact crimson/white droplets
-    for (let i = 0; i < 12; i++) {
+    // Crisp Unity-style square pixel burst (matching pixel-art hands)
+    const count = isCounter ? 34 : 24;
+    for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 160 + Math.random() * 260;
-      this.puffs.push({
-        x,
-        y,
+      const spd = (isCounter ? 220 : 150) + Math.random() * (isCounter ? 440 : 320);
+      const sz = (isCounter ? 7 : 5) + Math.floor(Math.random() * 6);
+      const palette = isCounter
+        ? ['#FFFFFF', COLORS.counterSmack, COLORS.scoreSlam, sideCol]
+        : ['#FFFFFF', sideCol, '#FFE8D6'];
+      this.pixels.push({
+        x: x + (Math.random() - 0.5) * 14,
+        y: y + (Math.random() - 0.5) * 14,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 60,
-        size: 5 + Math.random() * 8,
-        color: i % 2 === 0 ? col : '#FFF5D6',
-        stroke: true,
+        vy: Math.sin(ang) * spd - 50,
+        size: sz,
+        color: palette[i % palette.length],
         life: 0,
-        maxLife: 340 + Math.random() * 220,
-        gravity: 520,
+        maxLife: 260 + Math.random() * 240,
+        gravity: 540,
+        drag: 0.96,
       });
     }
-
-    this.glyphs.push({
-      x: x + (Math.random() - 0.5) * 20,
-      y: y - 34,
-      vy: -95,
-      text: isCounter ? 'WHAM!!' : 'SLAP!',
-      color: isCounter ? COLORS.posterYellow : '#FFFFFF',
-      life: 0,
-      maxLife: 480,
-      scale: isCounter ? 1.45 : 1.15,
-    });
   }
 
   public triggerPerfectDodge(x: number, y: number): void {
-    this.hitStopMs = 90;
-    this.zoomBoost = 0.05;
+    this.hitStopMs = 85;
+    this.zoomBoost = 0.045;
     this.flashColor = COLORS.perfectDodge;
-    this.flashDurationMs = 190;
-    this.flashTimeMs = 190;
-    this.flashPeakAlpha = 0.3;
+    this.flashDurationMs = 180;
+    this.flashTimeMs = 180;
+    this.flashPeakAlpha = 0.28;
 
     this.rings.push({
       x,
       y,
       radius: 10,
-      maxRadius: 175,
+      maxRadius: 165,
       color: COLORS.perfectDodge,
-      outline: COLORS.perfectDodgeOutline,
-      lineWidth: 9,
+      lineWidth: 6,
       life: 0,
-      maxLife: 360,
+      maxLife: 320,
     });
 
-    for (let i = 0; i < 10; i++) {
-      const ang = (Math.PI * 2 * i) / 10;
-      const spd = 260 + Math.random() * 190;
-      this.sparks.push({
+    for (let i = 0; i < 18; i++) {
+      const ang = (Math.PI * 2 * i) / 18 + (Math.random() - 0.5) * 0.2;
+      const spd = 190 + Math.random() * 210;
+      this.pixels.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
-        angle: ang,
-        length: 26 + Math.random() * 18,
-        width: 5.5,
+        size: 5 + Math.floor(Math.random() * 5),
+        color: i % 2 === 0 ? COLORS.perfectDodge : '#FFFFFF',
         life: 0,
-        maxLife: 240 + Math.random() * 120,
-        fill: i % 2 === 0 ? COLORS.perfectDodge : '#FFFFFF',
+        maxLife: 240 + Math.random() * 140,
+        gravity: 120,
+        drag: 0.94,
       });
     }
   }
 
-  public triggerDodgeDust(x: number, y: number, dirX: number, dirY: number): void {
-    for (let i = 0; i < 6; i++) {
-      this.puffs.push({
+  public triggerDodgeDust(x: number, y: number, dirX: number): void {
+    for (let i = 0; i < 9; i++) {
+      this.pixels.push({
         x: x + (Math.random() - 0.5) * 26,
         y: y + (Math.random() - 0.5) * 26,
-        vx: -dirX * (80 + Math.random() * 110) + (Math.random() - 0.5) * 60,
-        vy: -dirY * (60 + Math.random() * 90) - 35 + (Math.random() - 0.5) * 40,
-        size: 10 + Math.random() * 10,
-        color: 'rgba(255, 255, 255, 0.88)',
-        stroke: false,
+        vx: -dirX * (70 + Math.random() * 110) + (Math.random() - 0.5) * 45,
+        vy: -25 + (Math.random() - 0.5) * 70,
+        size: 5 + Math.floor(Math.random() * 5),
+        color: 'rgba(255, 255, 255, 0.85)',
         life: 0,
-        maxLife: 260 + Math.random() * 140,
-        gravity: -40,
+        maxLife: 220 + Math.random() * 130,
+        gravity: -25,
+        drag: 0.94,
       });
     }
   }
 
   public triggerBait(x: number, y: number): void {
-    // Purple sweat drops + ?! comic pop
-    for (let i = 0; i < 7; i++) {
-      const ang = -Math.PI * 0.8 + (i / 6) * Math.PI * 0.6;
-      const spd = 150 + Math.random() * 110;
-      this.puffs.push({
-        x,
-        y: y - 24,
+    // Crisp pixel sweat droplets spraying off the baited wrist
+    for (let i = 0; i < 12; i++) {
+      const ang = -Math.PI * 0.82 + (i / 11) * Math.PI * 0.64;
+      const spd = 140 + Math.random() * 140;
+      this.pixels.push({
+        x: x + (Math.random() - 0.5) * 22,
+        y: y - 26,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 40,
-        size: 6 + Math.random() * 5,
-        color: COLORS.baited,
-        stroke: true,
+        vy: Math.sin(ang) * spd - 35,
+        size: 5 + Math.floor(Math.random() * 4),
+        color: i % 3 === 0 ? '#FFFFFF' : COLORS.baited,
         life: 0,
-        maxLife: 420 + Math.random() * 160,
-        gravity: 460,
+        maxLife: 340 + Math.random() * 180,
+        gravity: 480,
+        drag: 0.97,
       });
     }
-
-    this.glyphs.push({
-      x,
-      y: y - 55,
-      vy: -60,
-      text: '?!',
-      color: COLORS.baited,
-      life: 0,
-      maxLife: 620,
-      scale: 1.5,
-    });
   }
 
   public spawnStingSteam(x: number, y: number, intensity: number): void {
-    if (Math.random() > 0.14 * intensity) return;
-    this.puffs.push({
-      x: x + (Math.random() - 0.5) * 48,
-      y: y + (Math.random() - 0.5) * 28,
-      vx: (Math.random() - 0.5) * 26,
-      vy: -48 - Math.random() * 38,
-      size: 6 + Math.random() * 6 + intensity,
-      color: `rgba(255, 85, 85, ${Math.min(0.6, 0.2 + intensity * 0.08)})`,
-      stroke: false,
+    if (Math.random() > 0.12 * intensity) return;
+    this.pixels.push({
+      x: x + (Math.random() - 0.5) * 52,
+      y: y + (Math.random() - 0.5) * 26,
+      vx: (Math.random() - 0.5) * 22,
+      vy: -45 - Math.random() * 35,
+      size: 4 + Math.floor(Math.random() * 4),
+      color: `rgba(255, 70, 70, ${Math.min(0.65, 0.22 + intensity * 0.09)})`,
       life: 0,
-      maxLife: 420 + Math.random() * 220,
-      gravity: -28,
+      maxLife: 380 + Math.random() * 180,
+      gravity: -22,
+      drag: 0.98,
+    });
+  }
+
+  public spawnEnrageEmber(x: number, y: number): void {
+    if (Math.random() > 0.35) return;
+    this.pixels.push({
+      x: x + (Math.random() - 0.5) * 68,
+      y: y + (Math.random() - 0.5) * 44,
+      vx: (Math.random() - 0.5) * 34,
+      vy: -70 - Math.random() * 55,
+      size: 4 + Math.floor(Math.random() * 4),
+      color: Math.random() < 0.5 ? COLORS.scoreSlam : COLORS.counterSmack,
+      life: 0,
+      maxLife: 300 + Math.random() * 180,
+      gravity: -40,
+      drag: 0.97,
     });
   }
 
@@ -381,84 +312,29 @@ export class VfxSystem {
   }
 
   public draw(ctx: CanvasRenderingContext2D): void {
-    // 1. Expanding rings
+    // 1. Borderless shockwave rings
     for (const r of this.rings) {
-      const alpha = 1 - r.life / r.maxLife;
+      const alpha = Math.max(0, 1 - r.life / r.maxLife);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.globalAlpha = alpha * 0.85;
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-      ctx.lineWidth = r.lineWidth + 5;
-      ctx.strokeStyle = r.outline;
-      ctx.stroke();
-      ctx.lineWidth = r.lineWidth;
+      ctx.lineWidth = r.lineWidth * (0.4 + 0.6 * alpha);
       ctx.strokeStyle = r.color;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Dust & sting puffs
-    for (const p of this.puffs) {
-      const alpha = 1 - p.life / p.maxLife;
-      const sz = p.size * (0.45 + 0.55 * alpha);
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, alpha);
+    // 2. Crisp pixel-art square particles
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    for (const p of this.pixels) {
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      const sz = Math.max(2, Math.round(p.size * (0.45 + 0.55 * alpha)));
+      ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, sz, 0, Math.PI * 2);
-      ctx.fill();
-      if (p.stroke) {
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = COLORS.inkBlack;
-        ctx.stroke();
-      }
-      ctx.restore();
+      ctx.fillRect(Math.round(p.x - sz * 0.5), Math.round(p.y - sz * 0.5), sz, sz);
     }
-
-    // 3. Comic kinetic spark wedges (HANDS! poster style: sharp yellow w/ thick black ink outline)
-    for (const s of this.sparks) {
-      const alpha = 1 - s.life / s.maxLife;
-      const len = s.length * (0.5 + 0.5 * alpha);
-      const wid = s.width * (0.4 + 0.6 * alpha);
-      ctx.save();
-      ctx.translate(s.x, s.y);
-      ctx.rotate(s.angle);
-      ctx.globalAlpha = Math.max(0, alpha);
-      ctx.beginPath();
-      ctx.moveTo(-len * 0.5, 0);
-      ctx.lineTo(0, -wid);
-      ctx.lineTo(len * 0.5, 0);
-      ctx.lineTo(0, wid);
-      ctx.closePath();
-      ctx.fillStyle = s.fill;
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = COLORS.inkBlack;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 4. Floating comic pop glyphs (SLAP!, WHAM!!, ?!)
-    for (const g of this.glyphs) {
-      const p = g.life / g.maxLife;
-      const alpha = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
-      const bounce = p < 0.18 ? 0.6 + (p / 0.18) * 0.75 : 1.35 - (p - 0.18) * 0.35;
-      ctx.save();
-      ctx.translate(g.x, g.y);
-      ctx.scale(g.scale * bounce, g.scale * bounce);
-      ctx.rotate(-0.1);
-      ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = '900 32px "Bangers", "Impact", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 7;
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = COLORS.inkBlack;
-      ctx.strokeText(g.text, 0, 0);
-      ctx.fillStyle = g.color;
-      ctx.fillText(g.text, 0, 0);
-      ctx.restore();
-    }
+    ctx.restore();
   }
 }

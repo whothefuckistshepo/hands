@@ -1,42 +1,56 @@
-import { FRAME_DATA } from '../engine/constants';
 import type { ActionType, GameMode, Side, SimulationSnapshot } from '../engine/types';
 
 const STORAGE_HAPTICS_KEY = 'hands_haptics_enabled';
 
+export interface GestureCallbacks {
+  onAction: (side: Side, action: ActionType) => void;
+  onCoilStart: (side: Side) => void;
+  onCoilRelease: (side: Side) => void;
+  onCoilCancelFake: (side: Side) => void;
+}
+
 /**
- * Multi-touch PointerEvent controller supporting:
- * - Context-aware single-player/online thumb deck (SLAP+FAKE when attacking, giant DODGE when defending)
- * - Simultaneous 180° Tabletop 2P multi-touch pads
- * - Direct canvas swipe gestures (swipe forward = Slap, quick tap/flick = Fake, swipe back = Dodge)
- * - Toggleable haptic vibration feedback
+ * Pure tactile full-screen swipe & gesture engine for Mobile Landscape (zero bordered buttons!).
+ *
+ * When Attacking (forward = toward opponent):
+ *   - Swipe forward (>=22px) -> Quick Slap immediately during drag!
+ *   - Pull back & hold (>=18px) -> Coils hand live under thumb!
+ *     - Flick forward or lift -> Fast Snap Slap!
+ *     - Flick up/down (>=26px) -> Fake Cancel!
+ *   - Quick swipe up/down (>=24px) -> Fake!
+ *
+ * When Defending:
+ *   - Instant tap on your half of the screen OR pull back (>=14px) -> Instant Dodge (zero lift lag!).
  */
 export class TouchInputController {
-  private deck = document.getElementById('thumb-deck')!;
-  private attackRow = document.getElementById('deck-attack-row')!;
-  private defendRow = document.getElementById('deck-defend-row')!;
-  private btnSlap = document.getElementById('btn-slap') as HTMLButtonElement;
-  private btnFake = document.getElementById('btn-fake') as HTMLButtonElement;
-  private btnDodge = document.getElementById('btn-dodge') as HTMLButtonElement;
-  private hintSlap = document.getElementById('hint-slap')!;
-  private hintFake = document.getElementById('hint-fake')!;
-  private hintDodge = document.getElementById('hint-dodge')!;
-  private dodgeCdFill = document.getElementById('dodge-cd-fill')!;
-
+  private cuesEl = document.getElementById('gesture-cues')!;
   private hapticsEnabled = true;
   private canvas: HTMLCanvasElement;
-  private onAction: (side: Side, action: ActionType) => void;
+  private cbs: GestureCallbacks;
   private getContext: () => { mode: GameMode; localSide: Side; turn: Side; active: boolean };
 
-  // Canvas swipe tracking
-  private activeSwipe: { id: number; x: number; y: number; t: number } | null = null;
+  private pointer: {
+    id: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    isAttacker: boolean;
+    side: Side;
+    coiling: boolean;
+    consumed: boolean;
+  } | null = null;
+
+  private learnedSlap = false;
+  private learnedDodge = false;
 
   constructor(
     canvas: HTMLCanvasElement,
-    onAction: (side: Side, action: ActionType) => void,
+    cbs: GestureCallbacks,
     getContext: () => { mode: GameMode; localSide: Side; turn: Side; active: boolean },
   ) {
     this.canvas = canvas;
-    this.onAction = onAction;
+    this.cbs = cbs;
     this.getContext = getContext;
 
     try {
@@ -45,9 +59,7 @@ export class TouchInputController {
       this.hapticsEnabled = true;
     }
 
-    this.bindDeckButtons();
-    this.bindTabletopButtons();
-    this.bindCanvasSwipes();
+    this.bindCanvasGestures();
   }
 
   public isHapticsEnabled(): boolean {
@@ -76,121 +88,181 @@ export class TouchInputController {
     }
   }
 
-  public updateDeck(snap: SimulationSnapshot, mode: GameMode, localSide: Side): void {
-    const showDeck = snap.active && !snap.gameOver && (mode === 'solo' || mode === 'online');
-    this.deck.classList.toggle('hidden', !showDeck);
-    if (!showDeck) return;
-
-    const h = localSide === 'left' ? snap.left : snap.right;
-    const isAttacking = snap.turn === localSide;
-
-    this.attackRow.classList.toggle('hidden', !isAttacking);
-    this.defendRow.classList.toggle('hidden', isAttacking);
-
-    const keySet =
-      localSide === 'left'
-        ? { slap: 'F', dodge: 'D', fake: 'S' }
-        : { slap: 'J', dodge: 'K', fake: 'L' };
-    const fakesLeft = Math.max(0, FRAME_DATA.MAX_CONSECUTIVE_FAKES - h.consecutiveFakes);
-    this.hintSlap.textContent = h.enragedMs > 0 ? `${keySet.slap} · COUNTER!` : keySet.slap;
-    this.hintFake.textContent = `${keySet.fake} · ${fakesLeft} LEFT`;
-    this.hintDodge.textContent = h.flinchMs > 0 ? 'BAITED!' : h.cooldownMs > 0 ? 'RECOVERING...' : keySet.dodge;
-
-    const busy = h.phase !== 'idle' || h.stunMs > 0 || h.flinchMs > 0;
-    this.btnSlap.disabled = !isAttacking || busy;
-    this.btnFake.disabled = !isAttacking || busy || fakesLeft === 0;
-    this.btnDodge.disabled = isAttacking || busy || h.cooldownMs > 0;
-
-    // Live cooldown sweep bar on Dodge button
-    if (h.cooldownMs > 0) {
-      const pct = Math.min(100, (h.cooldownMs / FRAME_DATA.DODGE_COOLDOWN_MS) * 100);
-      this.dodgeCdFill.style.width = `${pct}%`;
-    } else if (h.flinchMs > 0) {
-      const pct = Math.min(100, (h.flinchMs / FRAME_DATA.BAITED_FLINCH_MS) * 100);
-      this.dodgeCdFill.style.width = `${pct}%`;
-    } else {
-      this.dodgeCdFill.style.width = '0%';
+  public tryLockLandscape(): void {
+    try {
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (type: string) => Promise<void>;
+      };
+      if (orient && typeof orient.lock === 'function') {
+        void orient.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Not supported on iOS Safari — rotate-guard handles portrait cleanly
     }
   }
 
-  public hideDeck(): void {
-    this.deck.classList.add('hidden');
+  public updateGestureCues(snap: SimulationSnapshot, mode: GameMode, localSide: Side): void {
+    const isTouch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const shouldShow =
+      isTouch &&
+      snap.active &&
+      !snap.gameOver &&
+      (mode === 'solo' || mode === 'online') &&
+      (!this.learnedSlap || !this.learnedDodge) &&
+      snap.turnSeq <= 5;
+
+    this.cuesEl.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) return;
+
+    const isAttacking = snap.turn === localSide;
+    const isLeft = localSide === 'left';
+    if (isAttacking) {
+      this.cuesEl.textContent = isLeft
+        ? 'SWIPE → SLAP  /  HOLD ← COIL  /  ↕ FAKE'
+        : '← SWIPE SLAP  /  HOLD → COIL  /  ↕ FAKE';
+    } else {
+      this.cuesEl.textContent = isLeft
+        ? '← SWIPE OR TAP TO DODGE'
+        : 'SWIPE → OR TAP TO DODGE';
+    }
   }
 
-  private bindDeckButtons(): void {
-    const bind = (el: HTMLButtonElement, action: ActionType) => {
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        el.classList.add('is-pressed');
-        const ctx = this.getContext();
-        if (!ctx.active) return;
-        this.onAction(ctx.localSide, action);
-      });
-      const release = () => el.classList.remove('is-pressed');
-      el.addEventListener('pointerup', release);
-      el.addEventListener('pointercancel', release);
-      el.addEventListener('pointerleave', release);
-    };
-
-    bind(this.btnSlap, 'slap');
-    bind(this.btnFake, 'fake');
-    bind(this.btnDodge, 'dodge');
+  public hideCues(): void {
+    this.cuesEl.classList.add('hidden');
   }
 
-  private bindTabletopButtons(): void {
-    const buttons = document.querySelectorAll<HTMLButtonElement>('[data-tt-side]');
-    buttons.forEach((btn) => {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        btn.classList.add('is-pressed');
-        const side = btn.dataset.ttSide as Side;
-        const action = btn.dataset.ttAction as ActionType;
-        this.onAction(side, action);
-      });
-      const release = () => btn.classList.remove('is-pressed');
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('pointerleave', release);
-    });
-  }
-
-  private bindCanvasSwipes(): void {
+  private bindCanvasGestures(): void {
     this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       const ctx = this.getContext();
-      if (!ctx.active || (ctx.mode !== 'solo' && ctx.mode !== 'online')) return;
-      this.activeSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+      if (!ctx.active || ctx.mode === 'local') return;
+      if (this.pointer !== null) return;
+
+      const isAttacker = ctx.turn === ctx.localSide;
+      this.canvas.setPointerCapture?.(e.pointerId);
+
+      // Zero-lag Defense: tapping your side of the screen immediately dodges!
+      if (!isAttacker) {
+        const rect = this.canvas.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const onMyHalf = ctx.localSide === 'left' ? relX <= 0.62 : relX >= 0.38;
+        if (onMyHalf) {
+          this.learnedDodge = true;
+          this.cbs.onAction(ctx.localSide, 'dodge');
+          this.pointer = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            isAttacker: false,
+            side: ctx.localSide,
+            coiling: false,
+            consumed: true,
+          };
+          return;
+        }
+      }
+
+      this.pointer = {
+        id: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        isAttacker,
+        side: ctx.localSide,
+        coiling: false,
+        consumed: false,
+      };
     });
 
-    this.canvas.addEventListener('pointerup', (e) => {
-      if (!this.activeSwipe || this.activeSwipe.id !== e.pointerId) return;
-      const dx = e.clientX - this.activeSwipe.x;
-      const dy = e.clientY - this.activeSwipe.y;
-      const dt = performance.now() - this.activeSwipe.t;
-      this.activeSwipe = null;
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.pointer || this.pointer.id !== e.pointerId || this.pointer.consumed) return;
+      const p = this.pointer;
+      const dx = e.clientX - p.startX;
+      const dy = e.clientY - p.startY;
+      const stepDx = e.clientX - p.lastX;
+      const stepDy = e.clientY - p.lastY;
+      p.lastX = e.clientX;
+      p.lastY = e.clientY;
 
-      const ctx = this.getContext();
-      if (!ctx.active || (ctx.mode !== 'solo' && ctx.mode !== 'online')) return;
+      const forwardSign = p.side === 'left' ? 1 : -1;
+      const forwardDist = dx * forwardSign;
 
-      const dist = Math.hypot(dx, dy);
-      const isAttacker = ctx.turn === ctx.localSide;
-      const forwardSign = ctx.localSide === 'left' ? 1 : -1;
-
-      if (dist > 34) {
-        if (dx * forwardSign > 18 && isAttacker) {
-          this.onAction(ctx.localSide, 'slap');
-        } else if (dx * forwardSign < -18 && !isAttacker) {
-          this.onAction(ctx.localSide, 'dodge');
-        } else if (Math.abs(dy) > 30 && isAttacker) {
-          this.onAction(ctx.localSide, 'fake');
+      if (!p.isAttacker) {
+        // Pulling back anywhere on screen while defending -> instant Dodge!
+        if (forwardDist <= -14) {
+          p.consumed = true;
+          this.learnedDodge = true;
+          this.cbs.onAction(p.side, 'dodge');
         }
-      } else if (dt < 220 && isAttacker) {
-        // Quick tap on canvas triggers Slap for instant arcade feel
-        this.onAction(ctx.localSide, 'slap');
+        return;
+      }
+
+      // --- ATTACKING SWIPE PHYSICS ---
+      if (!p.coiling) {
+        // 1. Forward flick (>=22px) -> Quick Slap immediately!
+        if (forwardDist >= 22 && Math.abs(dx) >= Math.abs(dy) * 0.8) {
+          p.consumed = true;
+          this.learnedSlap = true;
+          this.cbs.onAction(p.side, 'slap');
+          return;
+        }
+        // 2. Pull back (>=18px) -> Physically Coil the hand!
+        if (forwardDist <= -18 && Math.abs(dx) >= Math.abs(dy) * 0.8) {
+          p.coiling = true;
+          this.vibrate([10]);
+          this.cbs.onCoilStart(p.side);
+          return;
+        }
+        // 3. Crisp vertical flick (>=24px) -> Fake!
+        if (Math.abs(dy) >= 24 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+          p.consumed = true;
+          this.cbs.onAction(p.side, 'fake');
+        }
+      } else {
+        // Currently Coiling:
+        // Flick up/down while coiled -> Cancel straight into Fake!
+        if (Math.abs(dy) >= 34 || Math.abs(stepDy) >= 16) {
+          p.consumed = true;
+          p.coiling = false;
+          this.cbs.onCoilCancelFake(p.side);
+          return;
+        }
+        // Whip forward while coiled -> Snap Slap immediately!
+        if (forwardDist >= 10 || stepDx * forwardSign >= 16) {
+          p.consumed = true;
+          p.coiling = false;
+          this.learnedSlap = true;
+          this.cbs.onCoilRelease(p.side);
+        }
       }
     });
 
-    this.canvas.addEventListener('pointercancel', () => {
-      this.activeSwipe = null;
-    });
+    const finishPointer = (e: PointerEvent) => {
+      if (!this.pointer || this.pointer.id !== e.pointerId) return;
+      const p = this.pointer;
+      this.pointer = null;
+
+      if (p.consumed) return;
+      const ctx = this.getContext();
+      if (!ctx.active) return;
+
+      if (p.coiling) {
+        // Releasing a coiled pull snaps the slap!
+        this.learnedSlap = true;
+        this.cbs.onCoilRelease(p.side);
+      } else if (!p.isAttacker) {
+        // Tap anywhere while defending -> Dodge
+        this.learnedDodge = true;
+        this.cbs.onAction(p.side, 'dodge');
+      }
+    };
+
+    this.canvas.addEventListener('pointerup', finishPointer);
+    this.canvas.addEventListener('pointercancel', finishPointer);
   }
 }

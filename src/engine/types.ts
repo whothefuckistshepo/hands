@@ -1,11 +1,12 @@
 export type Side = 'left' | 'right';
 export type ActionType = 'slap' | 'fake' | 'dodge';
-export type GameMode = 'solo' | 'local' | 'tabletop' | 'online';
+export type GameMode = 'solo' | 'local' | 'online';
 export type AiTier = 'rookie' | 'brawler' | 'boss';
 
 export type HandPhase =
   | 'idle'
   | 'windup'
+  | 'coil'
   | 'slap_lunge'
   | 'slap_peak'
   | 'recoil'
@@ -35,18 +36,28 @@ export interface HandState {
   phaseDurationMs: number;
   /** Signed displacement along the clash axis: +toward center, -away from center. */
   xOffset: number;
-  /** Visual tilt in degrees (dodge twist). */
+  /** Visual tilt in degrees. */
   rotationDeg: number;
   scaleX: number;
   scaleY: number;
+  /** Smooth diegetic posture blend: 1 = active attacker stance, 0 = calm defender stance. */
+  stanceMix: number;
   /** Active offensive state: only true during lethal slap lunge/peak. */
   isLethal: boolean;
   /** True while defender is inside active evade frames. */
   isEvading: boolean;
-  /** True while the current slap/windup is an enraged Counter-Smack. */
+  /** True while the current slap/windup/coil is an enraged Counter-Smack. */
   isCounterAttack: boolean;
-  /** True if current windup belongs to a Fake (hidden from opponent visually during first 120ms). */
+  /** True if current slap launched from a coiled hold. */
+  isCoiledSnap: boolean;
+  /** True if current windup belongs to a Fake (hidden visually during first 115ms). */
   windupIsFake: boolean;
+  /** Elapsed ms spent coiled back waiting to snap. */
+  coilMs: number;
+  /** Remaining ms of crisp white pixel fingertip commitment gleam. */
+  gleamMs: number;
+  /** Brief white pixel glint when dodge cooldown finishes. */
+  readyGlintMs: number;
   /** Remaining dodge cooldown (ms). */
   cooldownMs: number;
   /** Remaining flinch stagger lockout from getting baited (ms). */
@@ -84,7 +95,9 @@ export interface MatchStats {
 
 export type GameEvent =
   | { type: 'MATCH_START'; attacker: Side; ruleset: RulesetConfig }
-  | { type: 'SLAP_START'; side: Side; enraged: boolean; turnSeq: number }
+  | { type: 'COIL_START'; side: Side; turnSeq: number }
+  | { type: 'SLAP_START'; side: Side; enraged: boolean; coiled: boolean; turnSeq: number }
+  | { type: 'SLAP_COMMIT'; side: Side; enraged: boolean; coiled: boolean }
   | { type: 'FAKE_START'; side: Side; fakeCount: number; turnSeq: number }
   | { type: 'FAKE_FATIGUE'; side: Side }
   | { type: 'DODGE_START'; side: Side }
@@ -142,6 +155,7 @@ export type GameEvent =
       type: 'HESITATED';
       side: Side;
       nextTurn: Side;
+      reason: 'idle' | 'overcoil';
       callout: string;
       calloutColor: string;
     }
@@ -189,6 +203,7 @@ export interface OnlineOutcomePayload {
   butterfingers?: boolean;
   wastedEnrage?: boolean;
   baitWord?: 'BAITED!' | 'PSYCH!';
+  hesitateReason?: 'idle' | 'overcoil';
 }
 
 export interface SimulationSnapshot {

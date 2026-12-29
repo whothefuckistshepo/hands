@@ -1,40 +1,36 @@
 # HANDS!
 
-An arcade Red Hands reflex & mind-game reimagined for **Web, Mobile PWA, and free serverless Room-Code Online PvP** — built from the original extracted pixel-art sprites, audio clips, and comic-pop poster energy of my university Unity game (`Hands! v2` / `Big Slap`).
+**Live Playable Link**: https://whothefuckistshepo.github.io/hands/
 
-## What's Inside
+An authentic full-screen 16:9 arcade **Red Hands** reflex & mind-game reimagined for **Web, Mobile Landscape PWA, and free serverless Room-Code Online PvP** — built from the original extracted pixel-art sprites, `PerfectDOSVGA437` font, and all 8 audio clips from my university Unity game (`Hands! v2` / `Big Slap`).
 
-- **Fixed 60Hz Deterministic Core (`src/engine/`)**
-  - Tuned, human-reactable frame data: `SLAP` (`260ms` to impact, sharing its first `120ms` pullback with `FAKE`!), `FAKE` (3-fake fatigue cap), `DODGE` (symmetric left/right distance + `520ms` cooldown), **`PERFECT DODGE`** (final `115ms` Just Defend window → `0ms` cooldown + `3.5s` Enraged), **`COUNTER-SMACK`** (`1.35×` hyper-speed whip-crack strike), **`BAITED!`** (`680ms` flinch lockout), and a **`4.5s` Tension Shot-Clock** (`HESITATED!` turn flip).
-  - **All Original Unity Bugs Fixed**: symmetric Left/Right dodge distances, enforced dodge cooldown, working non-canceling screen shake + flash + hitstop + punch-zoom, clean Enraged expiry timer, wired boss-fight BGM + whip SFX, and dynamic score-momentum sky tint.
-  - **3-Tier Adaptive AI (`CpuBrain.ts`)**: `Rookie`, `Brawler`, and `Boss` — adapts if you spam fakes, punishes cooldowns/flinches, and fishes for Perfect Dodges.
-  - **Ruleset Modifiers**: Classic First to 5, First to 7, 1-Hit KO, optional **Butterfingers (-1 on Miss)**, and **2× Counter-Smack**.
-- **Free Serverless Room-Code Online PvP (`src/net/`)**
-  - Powered by **PeerJS** WebRTC (Google STUN) with **`BroadcastChannel`** fallback for instant same-browser 2-tab play — zero backend cost, ready for GitHub Pages / Netlify / Vercel.
-  - 4-character Room Code hosting, 1-tap **Copy Code / Share Invite Link** (`?room=XXXX` auto-join), live RTT ping badge, and a **Defender-Fair Reflex Protocol** so high ping never causes unfair hits before the animation appears.
-- **Mobile WebApp (PWA) & Tabletop 2P**
-  - Installable offline PWA (`manifest.webmanifest`, `sw.js`, poster-inspired app icons).
-  - Context-aware bottom thumb deck (`SLAP!` + `FAKE` while attacking → full-width `DODGE!` pad while defending) + direct canvas swipe gestures + optional haptics.
-  - **Tabletop 2P Face-Off**: lay one phone flat between two friends with a 180° rotated top player arena & simultaneous multi-touch controls.
+## Game Design & Diegetic Readability
+
+- **Zero Floating Orbs, Zero Bordered Buttons**: Every piece of combat state is read directly through the pixel hands themselves — Attacker posture (elevated, slightly larger, forward coiled sway) vs Defender stance (calmer, slightly lower & cooler tint), a crisp white pixel **fingertip gleam** on real slap commitment, progressive **Red Hands** crimson flush, pixel sweat drops on Bait, and a whisper-thin 3px bottom horizon tension bar.
+- **Balanced 2-Layer Telegraph + Hold-to-Coil Mind-Game**:
+  - **Quick Slap (`315ms`)**: `115ms` gather pullback (identical to Fake!) followed by a `200ms` committed stretch + fingertip gleam — fair & reactable for a focused defender.
+  - **Fake**: Identical `115ms` gather into a stiff upward tilt-twitch (no gleam, max 3 consecutive fakes) — catches jumpy defenders with a **`650ms` BAITED Flinch** lockout!
+  - **Coil & Snap (`215ms`)**: Hold Attack (`F`/`J` on desktop, Pull-Back & Hold on mobile) to visibly draw back and tremble with stored tension (synced live in Online PvP!). Release at any moment for a fast `215ms` Snap Slap — or flick/press Fake to cancel! Breaks defensive turtles while still leaving a skill-reactable / Perfect-Dodgeable window (over-holding >`1.1s` cramps & flips turn).
+  - **Perfect Dodge & Counter-Smack**: Dodging in the final `105ms` grants `0ms` cooldown + `3.5s` Enraged **Counter-Smack** (`1.35×` speed + whip crack + breaks opponent cooldown).
+- **Strict 16:9 Full-Screen Landscape Everywhere**: Desktop and Mobile Landscape share the exact same 16:9 proportions and presentation (phones held vertically get a clean rotate-to-landscape guard).
+- **Free Serverless Room-Code Online 1v1**: Powered by **PeerJS** WebRTC + `BroadcastChannel` fallback, 4-letter Room Code hosting/joining (`?room=XXXX` auto-join), live RTT ping, live `COIL_START` sync, and a Defender-Fair Reflex Protocol.
 
 ## Controls
 
-| Action | Left / P1 | Right / P2 | Mobile / Touch |
+| Move | Desktop (Left / P1) | Desktop (Right / P2) | Mobile Landscape (Swipes) |
 | :--- | :--- | :--- | :--- |
-| **Slap** | `F` | `J` | `SLAP!` button or swipe forward / tap canvas |
-| **Dodge** | `D` | `K` | `DODGE!` button or swipe back |
-| **Fake** | `S` | `L` | `FAKE` button or swipe up/down |
-| **Rematch** | `V` / `Space` | `V` / `Space` | `REMATCH!` button |
-| **Mute SFX / Menu** | `M` / `Esc` | — | Top HUD buttons |
+| **Quick Slap** | Tap `F` | Tap `J` | Swipe **forward** (`→` / `←`) |
+| **Coil & Snap** | **Hold `F`**, release to snap | **Hold `J`**, release to snap | **Pull back & hold**, release or whip forward |
+| **Fake / Coil Cancel** | `S` | `L` | Quick flick **up / down** |
+| **Dodge** | `D` | `K` | **Tap your side** or swipe **back** |
+| **Rematch / Mute / Menu** | `V` or `Space` / `M` / `Esc` | — | Top HUD / Rematch |
 
 ## Development
 
 ```bash
 npm install
-npm run dev        # local dev server
-npm run typecheck  # strict TypeScript check
-npm test           # Vitest suite (engine, AI, and 120ms RTT online convergence)
-npm run build      # production bundle in dist/
+npm run dev
+npm run typecheck
+npm test
+npm run build
 ```
-
-Deploy `dist/` to **GitHub Pages**, **Netlify**, or **Vercel** with zero server configuration.

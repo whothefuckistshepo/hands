@@ -51,8 +51,8 @@ class MockTransport implements PvpTransportLike {
   public onRttChange(_cb: (rttMs: number) => void): void {}
 }
 
-describe('OnlineMatchCoordinator — Defender-Fair 120ms RTT convergence', () => {
-  it('converges scores & turns identically for Hit, Perfect Dodge, and Bait under 120ms ping', () => {
+describe('OnlineMatchCoordinator — Defender-Fair 120ms RTT & Live Coil convergence', () => {
+  it('converges Hit, live Coil -> Snap Slap, Perfect Dodge, and Bait identically under 120ms ping', () => {
     let now = 0;
     const nowFn = () => now;
 
@@ -87,19 +87,24 @@ describe('OnlineMatchCoordinator — Defender-Fair 120ms RTT convergence', () =>
     expect(simHost.getTurn()).toBe('left');
     expect(simGuest.getTurn()).toBe('left');
 
-    // 1. Host slaps; Guest does NOT dodge -> HIT scores identically on both peers
-    expect(host.submitLocalAction('slap')).toBe(true);
-    advance(650);
+    // 1. Host starts live Coil -> Guest visually sees Host coiling!
+    expect(host.startLocalCoil()).toBe(true);
+    advance(100);
+    expect(simHost.getHand('left').phase).toBe('coil');
+    expect(simGuest.getHand('left').phase).toBe('coil');
+
+    // Host releases Coil -> fast 215ms Snap Slap hits unreacting Guest identically on both peers
+    expect(host.releaseLocalCoil()).toBe(true);
+    advance(620);
     expect(simHost.getSnapshot().scores).toEqual({ left: 1, right: 0 });
     expect(simGuest.getSnapshot().scores).toEqual({ left: 1, right: 0 });
 
-    // Wait for recoil to finish
     advance(350);
 
-    // 2. Host slaps; Guest presses Dodge 190ms AFTER seeing attack locally -> PERFECT DODGE even at 120ms RTT!
+    // 2. Host Quick Slaps (315ms); Guest dodges 240ms AFTER seeing attack locally -> PERFECT DODGE even at 120ms RTT!
     expect(host.submitLocalAction('slap')).toBe(true);
-    advance(60); // one-way 60ms arrival at Guest
-    advance(190); // 190ms reaction inside 260ms slap window -> remaining = 70ms (Perfect!)
+    advance(60); // one-way arrival at Guest
+    advance(240); // remaining = 75ms inside 105ms Perfect Dodge window!
     expect(guest.submitLocalAction('dodge')).toBe(true);
     advance(200);
 

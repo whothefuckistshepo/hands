@@ -6,13 +6,13 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0099EE" />
+    <meta name="theme-color" content="#2FA7E0" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="HANDS!" />
     <meta
       name="description"
-      content="HANDS! — Fast arcade Red Hands reflex & mind-game. Solo vs AI, Local/Tabletop 2P, and free Room-Code Online PvP."
+      content="HANDS! — Arcade Red Hands reflex & mind-game. Full-screen 16:9 landscape PvP on web & mobile."
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -20,284 +20,205 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Bangers&family=Chakra+Petch:wght@600;700&family=Silkscreen:wght@400;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Chakra+Petch:wght@600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      @font-face {
+        font-family: 'PerfectDOS';
+        src: url('./assets/fonts/PerfectDOSVGA437.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+    </style>
     <title>HANDS!</title>
   </head>
   <body>
     <div id="app" class="app-shell">
-      <!-- Live Pixel-Sky Clash Canvas -->
-      <canvas id="game-canvas" class="game-canvas" aria-label="HANDS! Game Arena"></canvas>
+      <!-- Strict 16:9 Pixel-Sky Stage -->
+      <canvas id="game-canvas" class="game-canvas" aria-label="HANDS! Arena"></canvas>
 
-      <!-- Top Utility Bar (always unobtrusive) -->
-      <header class="hud-bar hidden" id="hud-bar">
-        <button type="button" class="icon-chip" id="btn-menu" aria-label="Back to Menu" title="Menu (Esc)">
-          MENU
-        </button>
+      <!-- Portrait Rotate Guard (Mobile Portrait only) -->
+      <div class="rotate-guard" id="rotate-guard" aria-live="polite">
+        <div class="rotate-icon" aria-hidden="true"></div>
+        <div class="rotate-title">ROTATE TO LANDSCAPE</div>
+        <div class="rotate-sub">HANDS! PLAYS FULL-SCREEN 16:9</div>
+      </div>
 
-        <div class="hud-center-meta">
-          <div class="hud-chip hidden" id="hud-mode-badge">VS CPU</div>
-          <div class="hud-chip hud-ping hidden" id="hud-ping-badge">0ms</div>
-          <div class="hud-chip hud-room hidden" id="hud-room-badge">ROOM: ----</div>
+      <!-- Quiet Borderless Top Bar -->
+      <header class="top-bar" id="top-bar">
+        <div class="top-left">
+          <button type="button" class="ghost-btn" id="btn-rules-toggle">RULES</button>
+          <button type="button" class="ghost-btn hidden" id="btn-menu" title="Menu (Esc)">
+            &lt; MENU
+          </button>
         </div>
 
-        <div class="hud-actions">
-          <button type="button" class="icon-chip" id="btn-sfx" aria-label="Toggle SFX" title="Toggle SFX (M)">
-            SFX
+        <div class="top-center">
+          <button type="button" class="ghost-meta hidden" id="hud-room-badge" title="Copy invite link">
+            ROOM ----
           </button>
-          <button type="button" class="icon-chip" id="btn-bgm" aria-label="Toggle Music" title="Toggle Music">
-            BGM
+          <span class="ghost-meta hidden" id="hud-ping-badge">0ms</span>
+        </div>
+
+        <div class="top-right">
+          <button type="button" class="ghost-btn" id="btn-sfx" title="Toggle SFX (M)">SFX</button>
+          <button type="button" class="ghost-btn" id="btn-bgm" title="Toggle Music">BGM</button>
+          <button type="button" class="ghost-btn touch-only" id="btn-haptics" title="Toggle Haptics">
+            VIBE
           </button>
         </div>
       </header>
 
-      <!-- Scoreboard Overlay (Horizontal / Portrait modes) -->
-      <div class="scoreboard hidden" id="scoreboard">
-        <div class="score-plaque score-left" id="score-left-wrap">
-          <span class="score-tag" id="label-left">LEFT</span>
-          <span class="score-num" id="score-left">0</span>
+      <!-- Inline Borderless Rules Strip (Toggled from top-left RULES in title) -->
+      <div class="rules-strip hidden" id="rules-strip">
+        <div class="rules-group" id="target-score-group">
+          <span class="rules-label">WIN</span>
+          <button type="button" class="text-opt is-active" data-target="5">5</button>
+          <button type="button" class="text-opt" data-target="7">7</button>
+          <button type="button" class="text-opt" data-target="1">1-HIT</button>
         </div>
-
-        <div class="score-center-pill">
-          <span class="best-of-label" id="best-of-label">FIRST TO 5</span>
-          <span class="streak-badge hidden" id="streak-badge">x2</span>
-        </div>
-
-        <div class="score-plaque score-right" id="score-right-wrap">
-          <span class="score-tag" id="label-right">RIGHT</span>
-          <span class="score-num" id="score-right">0</span>
-        </div>
+        <span class="rules-sep">/</span>
+        <button type="button" class="text-opt" id="opt-butterfingers">BUTTERFINGERS -1</button>
+        <span class="rules-sep">/</span>
+        <button type="button" class="text-opt" id="opt-counter-double">2X COUNTER</button>
       </div>
 
-      <!-- Tabletop 180° Scores (Mobile Face-Off only) -->
-      <div class="tabletop-hud-top hidden" id="tabletop-hud-top">
-        <div class="tt-score-pill tt-right">
-          <span>P2</span>
-          <strong id="tt-score-right">0</strong>
+      <!-- Open-Sky Title & Inline Room-Code Menu (Zero Modal Card!) -->
+      <section class="title-layer" id="title-layer" aria-label="HANDS! Title">
+        <div class="title-top">
+          <h1 class="wordmark">H A N D S !</h1>
+          <div class="wordmark-sub" id="title-sub">A BEST OF 5!</div>
         </div>
-        <div class="tt-btn-row">
-          <button type="button" class="arc-btn arc-slap" data-tt-side="right" data-tt-action="slap">SLAP!</button>
-          <button type="button" class="arc-btn arc-fake" data-tt-side="right" data-tt-action="fake">FAKE</button>
-          <button type="button" class="arc-btn arc-dodge" data-tt-side="right" data-tt-action="dodge">DODGE!</button>
-        </div>
-      </div>
 
-      <!-- Announcer Status Callout -->
-      <div class="callout-stage" id="callout-stage" aria-live="polite">
-        <div class="callout-text hidden" id="callout-text"></div>
-        <div class="enrage-pill hidden" id="enrage-pill">COUNTER: 3.5s</div>
-      </div>
-
-      <!-- Subtle Desktop Control Hints (fade after first exchange) -->
-      <div class="key-hints hidden" id="key-hints">
-        <div class="key-group key-left">
-          <span><strong>F</strong> Slap</span>
-          <span><strong>D</strong> Dodge</span>
-          <span><strong>S</strong> Fake</span>
-        </div>
-        <div class="key-group key-right" id="key-hints-right">
-          <span><strong>J</strong> Slap</span>
-          <span><strong>K</strong> Dodge</span>
-          <span><strong>L</strong> Fake</span>
-        </div>
-      </div>
-
-      <!-- Context-Aware Mobile / Single-Player Thumb Deck -->
-      <div class="thumb-deck hidden" id="thumb-deck">
-        <div class="deck-attack-row" id="deck-attack-row">
-          <button type="button" class="arc-btn arc-slap arc-lg" id="btn-slap">
-            <span class="btn-main">SLAP!</span>
-            <span class="btn-sub" id="hint-slap">F</span>
-          </button>
-          <button type="button" class="arc-btn arc-fake arc-lg" id="btn-fake">
-            <span class="btn-main">FAKE</span>
-            <span class="btn-sub" id="hint-fake">S · 3</span>
-          </button>
-        </div>
-        <div class="deck-defend-row hidden" id="deck-defend-row">
-          <button type="button" class="arc-btn arc-dodge arc-xl" id="btn-dodge">
-            <span class="btn-main">DODGE!</span>
-            <span class="btn-sub" id="hint-dodge">D</span>
-            <span class="btn-cd-fill" id="dodge-cd-fill"></span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tabletop Bottom Controls (Mobile Face-Off only) -->
-      <div class="tabletop-hud-bottom hidden" id="tabletop-hud-bottom">
-        <div class="tt-btn-row">
-          <button type="button" class="arc-btn arc-slap" data-tt-side="left" data-tt-action="slap">SLAP!</button>
-          <button type="button" class="arc-btn arc-fake" data-tt-side="left" data-tt-action="fake">FAKE</button>
-          <button type="button" class="arc-btn arc-dodge" data-tt-side="left" data-tt-action="dodge">DODGE!</button>
-        </div>
-        <div class="tt-score-pill tt-left">
-          <span>P1</span>
-          <strong id="tt-score-left">0</strong>
-        </div>
-      </div>
-
-      <!-- Title & Mode Hub Lobby -->
-      <section class="lobby-overlay" id="lobby-overlay" aria-label="HANDS! Menu">
-        <div class="lobby-card">
-          <div class="poster-logo-wrap">
-            <h1 class="poster-title">HANDS!</h1>
-            <p class="poster-tagline">SLAP · FAKE · DODGE · MIND GAMES</p>
-          </div>
-
-          <!-- Primary Hub View -->
-          <div id="lobby-main-view" class="lobby-view">
-            <div class="mode-grid">
-              <button type="button" class="mode-card mode-solo" id="btn-mode-solo">
-                <span class="mode-title">VS CPU</span>
-                <span class="mode-desc">Adaptive AI Duel</span>
+        <div class="title-bottom">
+          <!-- Primary Mode Bar -->
+          <div id="title-main-bar" class="menu-stack">
+            <nav class="mode-row" aria-label="Game Modes">
+              <button type="button" class="mode-link is-primary" id="btn-mode-online">
+                ONLINE 1V1
               </button>
-
-              <button type="button" class="mode-card mode-online" id="btn-mode-online">
-                <span class="mode-title">ONLINE PVP</span>
-                <span class="mode-desc">Room Code · Free P2P</span>
+              <button type="button" class="mode-link" id="btn-mode-solo">VS CPU</button>
+              <button type="button" class="mode-link desktop-only" id="btn-mode-local">
+                LOCAL 1V1
               </button>
+            </nav>
 
-              <button type="button" class="mode-card mode-local" id="btn-mode-local">
-                <span class="mode-title">2P LOCAL</span>
-                <span class="mode-desc">Same Keyboard (FDS/JKL)</span>
-              </button>
-
-              <button type="button" class="mode-card mode-tabletop" id="btn-mode-tabletop">
-                <span class="mode-title">TABLETOP 2P</span>
-                <span class="mode-desc">180° Phone Face-Off</span>
-              </button>
-            </div>
-
-            <!-- AI Difficulty Picker Strip -->
-            <div class="picker-row">
-              <span class="picker-label">CPU</span>
-              <div class="seg-group" id="ai-tier-group">
-                <button type="button" class="seg-btn" data-tier="rookie">Rookie</button>
-                <button type="button" class="seg-btn is-active" data-tier="brawler">Brawler</button>
-                <button type="button" class="seg-btn" data-tier="boss">Boss</button>
-              </div>
-            </div>
-
-            <!-- Quick Bottom Controls -->
-            <div class="lobby-footer-row">
-              <button type="button" class="pill-btn" id="btn-toggle-rules">RULES ▾</button>
-              <button type="button" class="pill-btn" id="btn-lobby-sfx">SFX: ON</button>
-              <button type="button" class="pill-btn" id="btn-lobby-bgm">BGM: ON</button>
-              <button type="button" class="pill-btn" id="btn-lobby-haptics">VIBE: ON</button>
-            </div>
-
-            <!-- Collapsible Rules Drawer -->
-            <div class="rules-drawer hidden" id="rules-drawer">
-              <div class="picker-row">
-                <span class="picker-label">TARGET</span>
-                <div class="seg-group" id="target-score-group">
-                  <button type="button" class="seg-btn is-active" data-target="5">First to 5</button>
-                  <button type="button" class="seg-btn" data-target="7">First to 7</button>
-                  <button type="button" class="seg-btn" data-target="1">1-Hit KO</button>
-                </div>
-              </div>
-              <div class="toggle-grid">
-                <label class="toggle-chip">
-                  <input type="checkbox" id="opt-butterfingers" />
-                  <span>Butterfingers (-1 Miss)</span>
-                </label>
-                <label class="toggle-chip">
-                  <input type="checkbox" id="opt-counter-double" />
-                  <span>2× Counter-Smack</span>
-                </label>
-              </div>
+            <div class="sub-strip" id="ai-tier-group" aria-label="CPU Difficulty">
+              <span class="sub-label">CPU</span>
+              <button type="button" class="text-opt" data-tier="rookie">ROOKIE</button>
+              <button type="button" class="text-opt is-active" data-tier="brawler">BRAWLER</button>
+              <button type="button" class="text-opt" data-tier="boss">BOSS</button>
             </div>
           </div>
 
-          <!-- Online Room Code View -->
-          <div id="lobby-online-view" class="lobby-view hidden">
-            <div class="online-panel">
-              <div class="online-header">
-                <button type="button" class="pill-btn" id="btn-online-back">← BACK</button>
-                <span class="online-title">ROOM CODE PVP</span>
+          <!-- Inline Borderless Room-Code Bar -->
+          <div id="title-online-bar" class="menu-stack hidden">
+            <div class="room-inline-row" id="room-setup-row">
+              <button type="button" class="ghost-btn" id="btn-online-back">&lt; BACK</button>
+              <button type="button" class="mode-link is-primary" id="btn-host-room">
+                HOST ROOM
+              </button>
+              <span class="rules-sep">OR</span>
+              <div class="code-join-wrap">
+                <input
+                  type="text"
+                  id="input-room-code"
+                  class="code-input"
+                  maxlength="4"
+                  placeholder="CODE"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  aria-label="4-character room code"
+                />
+                <button type="button" class="mode-link" id="btn-join-room">JOIN &gt;</button>
               </div>
+            </div>
 
-              <div class="online-split">
-                <div class="room-box">
-                  <span class="room-box-label">CREATE A ROOM</span>
-                  <button type="button" class="arc-btn arc-slap arc-sm" id="btn-host-room">
-                    HOST ROOM
-                  </button>
+            <div class="room-live-inline hidden" id="room-live-box">
+              <div class="room-code-big" id="room-code-display">----</div>
+              <div class="room-live-actions">
+                <span class="room-status-line" id="room-status-text">WAITING FOR OPPONENT...</span>
+                <div class="room-share-links" id="room-share-row">
+                  <button type="button" class="text-opt is-active" id="btn-copy-code">COPY CODE</button>
+                  <button type="button" class="text-opt is-active" id="btn-share-link">SHARE LINK</button>
                 </div>
-
-                <div class="room-divider">OR</div>
-
-                <div class="room-box">
-                  <span class="room-box-label">ENTER FRIEND'S CODE</span>
-                  <div class="join-row">
-                    <input
-                      type="text"
-                      id="input-room-code"
-                      class="room-input"
-                      maxlength="4"
-                      placeholder="SLAP"
-                      autocomplete="off"
-                      autocapitalize="characters"
-                      spellcheck="false"
-                      aria-label="4-character room code"
-                    />
-                    <button type="button" class="arc-btn arc-dodge arc-sm" id="btn-join-room">
-                      JOIN
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Active Hosted/Joining Status -->
-              <div class="room-live-box hidden" id="room-live-box">
-                <div class="room-code-display" id="room-code-display">----</div>
-                <p class="room-status-text" id="room-status-text">Waiting for opponent...</p>
-                <div class="room-share-row" id="room-share-row">
-                  <button type="button" class="pill-btn" id="btn-copy-code">COPY CODE</button>
-                  <button type="button" class="pill-btn" id="btn-share-link">SHARE LINK</button>
-                </div>
+                <button type="button" class="ghost-btn" id="btn-cancel-room">CANCEL</button>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Disconnect / Status Toast -->
+      <!-- Floating Unity-Style Match Scores (Zero Boxes!) -->
+      <div class="score-layer hidden" id="score-layer">
+        <div class="float-score float-score-left" id="score-left-wrap">
+          <span class="float-num" id="score-left">0</span>
+          <span class="float-label" id="label-left">LEFT</span>
+        </div>
+
+        <div class="float-center-streak">
+          <span class="streak-text hidden" id="streak-badge">x2</span>
+        </div>
+
+        <div class="float-score float-score-right" id="score-right-wrap">
+          <span class="float-num" id="score-right">0</span>
+          <span class="float-label" id="label-right">RIGHT</span>
+        </div>
+      </div>
+
+      <!-- Bottom-Center Floating Announcer Status Callout -->
+      <div class="callout-stage" id="callout-stage" aria-live="polite">
+        <div class="callout-text hidden" id="callout-text"></div>
+        <div class="enrage-text hidden" id="enrage-pill">COUNTER 3.5</div>
+      </div>
+
+      <!-- First-2-Turns Diegetic Swipe Cues (Touch Only, Borderless) -->
+      <div class="gesture-cues hidden" id="gesture-cues" aria-hidden="true"></div>
+
+      <!-- Quiet Desktop Control Legend (Fades Out After First Exchange) -->
+      <div class="key-hints hidden" id="key-hints">
+        <span class="key-line" id="key-hints-left">F SLAP (HOLD COIL) · S FAKE · D DODGE</span>
+        <span class="key-line hidden" id="key-hints-right">J SLAP (HOLD COIL) · L FAKE · K DODGE</span>
+      </div>
+
+      <!-- Minimal Floating Status Toast -->
       <div class="net-toast hidden" id="net-toast"></div>
 
-      <!-- Post-Match Winner Overlay -->
-      <section class="winner-overlay hidden" id="winner-overlay" aria-label="Match Results">
-        <div class="winner-card">
+      <!-- Borderless Open-Sky Winner Layer -->
+      <section class="winner-layer hidden" id="winner-overlay" aria-label="Match Results">
+        <div class="winner-top">
           <h2 class="winner-title" id="winner-title">LEFT WINS!</h2>
           <div class="winner-score-line" id="winner-score-line">5 — 2</div>
+        </div>
 
-          <div class="stats-grid" id="winner-stats">
-            <div class="stat-col">
-              <div class="stat-head" id="stat-left-name">LEFT</div>
-              <div class="stat-row"><span>Perfect Dodges</span><strong id="stat-l-pd">0</strong></div>
-              <div class="stat-row"><span>Counter-Smacks</span><strong id="stat-l-cs">0</strong></div>
-              <div class="stat-row"><span>Baits</span><strong id="stat-l-bait">0</strong></div>
-              <div class="stat-row"><span>Best Streak</span><strong id="stat-l-streak">0</strong></div>
-              <div class="stat-row"><span>Avg React</span><strong id="stat-l-react">—</strong></div>
+        <div class="winner-bottom">
+          <div class="stats-strip" id="winner-stats">
+            <div class="stat-side">
+              <span class="stat-side-name" id="stat-left-name">LEFT</span>
+              <span>PD <strong id="stat-l-pd">0</strong></span>
+              <span>CS <strong id="stat-l-cs">0</strong></span>
+              <span>BAIT <strong id="stat-l-bait">0</strong></span>
+              <span>STRK <strong id="stat-l-streak">0</strong></span>
+              <span>RCT <strong id="stat-l-react">—</strong></span>
             </div>
-            <div class="stat-col">
-              <div class="stat-head" id="stat-right-name">RIGHT</div>
-              <div class="stat-row"><span>Perfect Dodges</span><strong id="stat-r-pd">0</strong></div>
-              <div class="stat-row"><span>Counter-Smacks</span><strong id="stat-r-cs">0</strong></div>
-              <div class="stat-row"><span>Baits</span><strong id="stat-r-bait">0</strong></div>
-              <div class="stat-row"><span>Best Streak</span><strong id="stat-r-streak">0</strong></div>
-              <div class="stat-row"><span>Avg React</span><strong id="stat-r-react">—</strong></div>
+            <div class="stat-side">
+              <span class="stat-side-name" id="stat-right-name">RIGHT</span>
+              <span>PD <strong id="stat-r-pd">0</strong></span>
+              <span>CS <strong id="stat-r-cs">0</strong></span>
+              <span>BAIT <strong id="stat-r-bait">0</strong></span>
+              <span>STRK <strong id="stat-r-streak">0</strong></span>
+              <span>RCT <strong id="stat-r-react">—</strong></span>
             </div>
           </div>
 
           <div class="winner-actions">
-            <button type="button" class="arc-btn arc-slap arc-lg" id="btn-rematch">
-              <span class="btn-main">REMATCH!</span>
-              <span class="btn-sub" id="rematch-hint">Press V or Space</span>
-            </button>
-            <button type="button" class="pill-btn pill-lg" id="btn-winner-menu">MENU</button>
+            <button type="button" class="mode-link is-primary" id="btn-rematch">REMATCH</button>
+            <button type="button" class="mode-link" id="btn-winner-menu">MENU</button>
           </div>
+          <div class="rematch-sub" id="rematch-hint">PRESS V OR SPACE</div>
         </div>
       </section>
     </div>
